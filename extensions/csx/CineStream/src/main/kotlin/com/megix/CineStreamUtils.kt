@@ -21,6 +21,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // Network
 import java.net.*
@@ -584,7 +585,10 @@ suspend fun runLimitedAsync(
         async<Unit>(Dispatchers.IO) {
             semaphore.withPermit {
                 try {
-                    task()
+                    val result = withTimeoutOrNull(15_000L) { task() }
+                    if (result == null) {
+                        Log.w("runLimitedAsync", "Provider task timed out after 15s")
+                    }
                 } catch (e: CancellationException) {
                     if (!isActive) throw e
                 } catch (e: Throwable) {

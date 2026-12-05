@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.net.Uri
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.Episode
@@ -804,8 +805,12 @@ class MovieBoxProvider(private val sharedPref: SharedPreferences? = null) : Main
                                 //val codecName = stream["codecName"]?.asText() ?: "h264"
                                 val signCookieRaw = stream["signCookie"]?.asText()
                                 val signCookie = if (signCookieRaw.isNullOrEmpty()) null else signCookieRaw
-                                //val duration = stream["duration"]?.asInt()
+                                val duration = stream["duration"]?.asInt()
                                 val id = stream["id"]?.asText() ?: "$subjectId|$season|$episode"
+                                Log.d(
+                                    "MovieBoxDiag",
+                                    "play-info stream subject=$subjectId lang=$language id=$id format=$format res=$resolutions duration=$duration hasCookie=${signCookie != null} url=$streamUrl"
+                                )
                                 val quality = getHighestQuality(resolutions)
                                 callback.invoke(
                                     newExtractorLink(
@@ -928,6 +933,10 @@ class MovieBoxProvider(private val sharedPref: SharedPreferences? = null) : Main
                                         val quality = video["resolution"]?.asInt() ?: 0
                                         val se = video["se"]?.asInt()
                                         val ep = video["ep"]?.asInt()
+                                        Log.d(
+                                            "MovieBoxDiag",
+                                            "resourceDetector fallback subject=$subjectId lang=$language se=$se ep=$ep q=$quality url=$link"
+                                        )
 
                                         callback.invoke(
                                             newExtractorLink(

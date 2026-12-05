@@ -148,8 +148,8 @@ object AniVortexRegistration {
 
             val challengeBody = JSONObject().apply {
                 put("platform", "android")
-                put("package_name", "com.anivortex.app")
-                put("version_name", "5.0.3")
+                put("package_name", "app.anivortex.mobile")
+                put("version_name", "5.0.1")
                 put("version_code", 503)
                 if (includeDeviceProps) {
                     put("device_model", Build.MODEL ?: "Android")
@@ -184,7 +184,7 @@ object AniVortexRegistration {
             }
 
             val privateKey: PrivateKey
-            val publicKeyB64: String
+            val publicKeyEncoded: ByteArray
             val certChainB64: List<String>
             var privateKeyB64 = ""
 
@@ -222,7 +222,7 @@ object AniVortexRegistration {
                 val chain = ks.getCertificateChain(KEYSTORE_ALIAS)
                     ?: throw IllegalStateException("AndroidKeyStore returned no attestation chain")
                 privateKey = kp.private
-                publicKeyB64 = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+                publicKeyEncoded = kp.public.encoded
                 certChainB64 = chain.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
             } else {
                 val kpg = KeyPairGenerator.getInstance("EC")
@@ -232,12 +232,17 @@ object AniVortexRegistration {
                     ?: throw IllegalStateException("Generated software key is not EC")
                 privateKey = kp.private
                 privateKeyB64 = Base64.encodeToString(kp.private.encoded, Base64.NO_WRAP)
-                publicKeyB64 = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
+                publicKeyEncoded = kp.public.encoded
                 val leafCert = buildLeafCertificate(kp.private, ecPub)
-                certChainB64 = listOf(Base64.encodeToString(leafCert, Base64.NO_WRAP))
+                val leafB64 = Base64.encodeToString(leafCert, Base64.NO_WRAP)
+                certChainB64 = listOf(leafB64, leafB64)
             }
 
-            val proofMessage = "$REGISTER_PREFIX\n$challengeId\n$challenge"
+            val spkiHashB64 = Base64.encodeToString(
+                sha256(publicKeyEncoded),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            ).trimEnd('=')
+            val proofMessage = "$REGISTER_PREFIX\n$challengeId\n$spkiHashB64"
             val signer = Signature.getInstance("SHA256withECDSA")
             signer.initSign(privateKey)
             signer.update(proofMessage.toByteArray(Charsets.UTF_8))
@@ -248,7 +253,6 @@ object AniVortexRegistration {
 
             val registerPayload = JSONObject().apply {
                 put("challenge_id", challengeId)
-                put("public_key", publicKeyB64)
                 put("certificate_chain", JSONArray(certChainB64))
                 put("proof_signature", proofSignature)
             }.toString()

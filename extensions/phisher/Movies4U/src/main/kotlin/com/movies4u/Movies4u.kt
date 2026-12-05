@@ -1,5 +1,6 @@
 package com.movies4u
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.HomePageList
@@ -23,6 +24,7 @@ import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newSearchResponseList
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.toNewSearchResponseList
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
@@ -32,6 +34,7 @@ import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.jsoup.nodes.Element
+import java.net.URLEncoder
 import java.text.Normalizer
 import com.lagradost.cloudstream3.amap
 
@@ -104,31 +107,51 @@ class Movies4u : MainAPI() {
     }
 
 
-    override suspend fun search(query:String,page:Int):SearchResponseList{
+    data class Movies4uLookupHit(
+        @param:JsonProperty("id") val id: String? = null,
+        @param:JsonProperty("post_title") val postTitle: String? = null,
+        @param:JsonProperty("permalink") val permalink: String? = null,
+        @param:JsonProperty("post_thumbnail") val postThumbnail: String? = null,
+        @param:JsonProperty("movie_quality") val movieQuality: String? = null
+    )
+
+    data class Movies4uLookupResponse(
+        @param:JsonProperty("ok") val ok: Boolean? = null,
+        @param:JsonProperty("page") val page: Int? = null,
+        @param:JsonProperty("total_pages") val totalPages: Int? = null,
+        @param:JsonProperty("hits") val hits: List<Movies4uLookupHit>? = null
+    )
+
+    override suspend fun search(query: String, page: Int): SearchResponseList {
         val headers = mapOf("Cookie" to "xla=s4t")
-        val url=if(page==1)"$mainUrl/?s=$query" else "$mainUrl/page/$page/?s=$query"
-        val document=app.get(url, headers = headers).document
-        val results=document.select("article").mapNotNull{article->
-            val aTag=article.selectFirst("h3.entry-title a")?:return@mapNotNull null
-            val img=article.selectFirst("div.post-thumbnail img")?:return@mapNotNull null
-            val href=fixUrl(aTag.attr("href"))
-            val rawText=aTag.text().trim()
-            val title=rawText.substringBefore("(").trim()
-            val year=rawText.substringAfter("(","").substringBefore(")").takeIf{it.matches(Regex("\\d{4}"))}
-            val lang=rawText.substringAfter("[","").substringBefore("]").takeIf{it.isNotBlank()}
-            val fullTitle=buildString{
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val url = "$mainUrl/lookup.php?q=$encodedQuery&page=$page&per_page=20"
+        val response = app.get(url, headers = headers).parsedSafe<Movies4uLookupResponse>()
+        val results = response?.hits.orEmpty().mapNotNull { hit ->
+            val rawText = hit.postTitle?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val permalink = hit.permalink?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val href = fixUrl(permalink)
+            val title = rawText.substringBefore("(").trim()
+            val year = rawText.substringAfter("(", "").substringBefore(")").takeIf { it.matches(Regex("\\d{4}")) }
+            val lang = rawText.substringAfter("[", "").substringBefore("]").takeIf { it.isNotBlank() }
+            val fullTitle = buildString {
                 append(title)
-                if(year!=null)append(" ($year)")
-                if(lang!=null)append(" [$lang]")
+                if (year != null) append(" ($year)")
+                if (lang != null) append(" [$lang]")
             }
-            val poster=fixUrlNull(img.attr("src"))
-            val tvType=if(rawText.contains("Season",true)||rawText.contains("Series",true))TvType.TvSeries else if(rawText.contains("Anime",true))TvType.Anime else TvType.Movie
-            newMovieSearchResponse(fullTitle,href,tvType){
-                this.posterUrl=poster
-                this.quality=getSearchQuality(rawText)
+            val poster = fixUrlNull(hit.postThumbnail)
+            val tvType = when {
+                rawText.contains("Season", true) || rawText.contains("Series", true) -> TvType.TvSeries
+                rawText.contains("Anime", true) -> TvType.Anime
+                else -> TvType.Movie
+            }
+            newMovieSearchResponse(fullTitle, href, tvType) {
+                this.posterUrl = poster
+                this.quality = getSearchQuality(hit.movieQuality ?: rawText)
             }
         }
-        return results.toNewSearchResponseList()
+        val hasNext = (response?.page ?: page) < (response?.totalPages ?: 1)
+        return newSearchResponseList(results, hasNext)
     }
 
 

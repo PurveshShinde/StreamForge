@@ -130,9 +130,10 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE/src"
           if [[ -z "${{ inputs.plugin }}" ]]; then
-            rm -f "$GITHUB_WORKSPACE/builds"/*.cs3 || true
+            rm -f "$GITHUB_WORKSPACE/builds"/*.cs3 "$GITHUB_WORKSPACE/builds"/*.jar || true
           fi
           find extensions -path "*/build/*.cs3" -exec cp -f {} "$GITHUB_WORKSPACE/builds/" \;
+          find extensions -path "*/build/*.jar" -exec cp -f {} "$GITHUB_WORKSPACE/builds/" \;
           cp -f build/plugins.json "$GITHUB_WORKSPACE/builds/plugins.json"
           python3 scripts/metadata/generate_repo_json.py \
             --repo "${{ github.repository }}" \

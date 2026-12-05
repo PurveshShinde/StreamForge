@@ -9,11 +9,11 @@ import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbUrl
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import kotlinx.coroutines.runBlocking
-import org.json.JSONObject
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 class BollyflixProvider : MainAPI() {
     override var mainUrl = "https://bollyflix.frl"
@@ -29,30 +29,33 @@ class BollyflixProvider : MainAPI() {
         TvType.Anime
     )
 
-    init {
-        runBlocking {
-            basemainUrl?.let {
-                mainUrl = it
-            }
-        }
-    }
+    @Volatile
+    private var domainResolved = false
 
-    companion object {
-        val basemainUrl: String? by lazy {
-            runBlocking {
-                try {
-                    val response = app.get("https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json")
-                    val json = response.text
-                    val jsonObject = JSONObject(json)
-                    jsonObject.optString("bollyflix")
-                } catch (e: Exception) {
-                    null
-                }
-            }
+    private suspend fun ensureMainUrl() {
+        if (domainResolved) return
+        val resolved = withTimeoutOrNull(4000L) {
+            runCatching {
+                val json = app.get("https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json").text
+                JSONObject(json).optString("bollyflix").takeIf { it.isNotBlank() }
+            }.getOrNull()
         }
+        if (!resolved.isNullOrBlank()) {
+            mainUrl = resolved.trimEnd('/')
+        }
+        domainResolved = true
     }
 
     private val cfKiller by lazy { CloudflareKiller() }
+
+    private suspend fun fetchDoc(url: String): org.jsoup.nodes.Document {
+        val res = app.get(url)
+        return if (res.code in listOf(403, 503)) {
+            app.get(url, interceptor = cfKiller).document
+        } else {
+            res.document
+        }
+    }
 
     override val mainPage = mainPageOf(
         "" to "Home",
@@ -65,12 +68,13 @@ class BollyflixProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val document = if(page == 1) {
-            app.get("${mainUrl}${request.data}", interceptor = cfKiller).document
+        ensureMainUrl()
+        val url = if (page == 1) {
+            "${mainUrl}${request.data}"
+        } else {
+            "${mainUrl}${request.data}page/$page"
         }
-        else {
-            app.get(request.data + "page/" + page, interceptor = cfKiller).document
-        }
+        val document = fetchDoc(url)
         val home = document.select("div.post-cards > article").mapNotNull {
             it.toSearchResult()
         }
@@ -78,10 +82,12 @@ class BollyflixProvider : MainAPI() {
     }
 
     private suspend fun bypass(id: String): String {
-        val url = "https://web.sidexfee.com/?id=$id"
-        val document = app.get(url).text
-        val encodeUrl = Regex("""link":"([^"]+)""").find(document) ?. groupValues ?. get(1) ?: ""
-        return base64Decode(encodeUrl.replace("\\/", "/"))
+        return withTimeoutOrNull(5000L) {
+            val url = "https://web.sidexfee.com/?id=$id"
+            val document = app.get(url).text
+            val encodeUrl = Regex("""link":"([^"]+)""").find(document)?.groupValues?.get(1) ?: ""
+            base64Decode(encodeUrl.replace("\\/", "/"))
+        }.orEmpty()
     }
 
     private fun Element.toSearchResult(): SearchResponse? {
@@ -95,14 +101,17 @@ class BollyflixProvider : MainAPI() {
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList? {
-        val document = app.get("$mainUrl/search/$query/page/$page/", interceptor = cfKiller).document
+        ensureMainUrl()
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val document = fetchDoc("$mainUrl/search/$encoded/page/$page/")
         val results = document.select("div.post-cards > article").mapNotNull { it.toSearchResult() }
-        val hasNext = if(results.isEmpty()) false else true
+        val hasNext = results.isNotEmpty()
         return newSearchResponseList(results, hasNext)
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url, interceptor = cfKiller).document
+        ensureMainUrl()
+        val document = fetchDoc(url)
         var title = document.selectFirst("title")?.text()?.replace("Download ", "").toString()
         var posterUrl = document.selectFirst("meta[property=og:image]")?.attr("content").toString()
         var description = document.selectFirst("span#summary")?.text().toString()
@@ -114,12 +123,13 @@ class BollyflixProvider : MainAPI() {
         }
         val imdbUrl = document.selectFirst("div.imdb_left > a")?.attr("href")
         val responseData = if (!imdbUrl.isNullOrEmpty()) {
-            try {
-                val imdbId = imdbUrl.substringAfter("title/").substringBefore("/")
-                app.get("$cinemeta_url/$tvtype/$imdbId.json").parsedSafe<ResponseData>()
-
-            } catch (e: Exception) {
-                null
+            withTimeoutOrNull(4000L) {
+                try {
+                    val imdbId = imdbUrl.substringAfter("title/").substringBefore("/")
+                    app.get("$cinemeta_url/$tvtype/$imdbId.json").parsedSafe<ResponseData>()
+                } catch (e: Exception) {
+                    null
+                }
             }
         } else {
             null
@@ -251,12 +261,18 @@ class BollyflixProvider : MainAPI() {
         val sources = parseJson<ArrayList<EpisodeLink>>(data)
         sources.amap {
             val source = it.source
-            if(source.contains("gdflix") || source.contains("gdlink")) {
-                GDFlix().getUrl(source, "", subtitleCallback, callback)
-            } else if(source.contains("fastdlserver")) {
-                fastdlserver().getUrl(source, "", subtitleCallback, callback)
-            } else {
-                loadExtractor(source, "", subtitleCallback, callback)
+            if (source.isBlank()) return@amap
+            withTimeoutOrNull(15_000L) {
+                runCatching {
+                    when {
+                        source.contains("gdflix") || source.contains("gdlink") ->
+                            GDFlix().getUrl(source, "", subtitleCallback, callback)
+                        source.contains("fastdlserver") ->
+                            fastdlserver().getUrl(source, "", subtitleCallback, callback)
+                        else ->
+                            loadExtractor(source, "", subtitleCallback, callback)
+                    }
+                }
             }
         }
         return true
