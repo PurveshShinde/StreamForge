@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Bollyflix.cs3",
         "status": 1,
-        "version": 33,
+        "version": 1,
         "name": "Bollyflix",
         "internalName": "Bollyflix",
         "authors": [
             "megix"
         ],
         "description": "Movies and Series upto 4K",
-        "fileSize": 39550,
+        "fileSize": 39549,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -20,19 +20,19 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/SaurabhKaperwan/CSX/refs/heads/master/Bollyflix/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-f4d6b87fd26bd0e30485283c05bb7d61fdd56cdff3bd571189140375f9d62c75"
+        "fileHash": "sha256-58ec4191324af382e7b93daaf8a665be10841363a034514a7090f27eee9401ac"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/CineStream.cs3",
         "status": 1,
-        "version": 487,
+        "version": 1,
         "name": "CineStream",
         "internalName": "CineStream",
         "authors": [
             "megix"
         ],
         "description": "One stop solution for Movies, Series, Anime, AsianDrama and Torrents",
-        "fileSize": 697063,
+        "fileSize": 697061,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -44,19 +44,19 @@
         ],
         "iconUrl": "https://github.com/SaurabhKaperwan/CSX/raw/refs/heads/master/CineStream/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-227879f5cbe2ab64bcf5c2728653a050a073229dcd38b8db03deb2715d298c4a"
+        "fileHash": "sha256-c5703057216abe06c8371328e7ed020e8d3961e6a150e79df9bce509b71f674a"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/AniVortex.cs3",
         "status": 1,
-        "version": 17,
+        "version": 1,
         "name": "AniVortex",
         "internalName": "AniVortex",
         "authors": [
             "Phisher98"
         ],
         "description": "AniVortex \u2014 Anime, movies & TV series streaming (reconstructed from GPLv3+ v17 binary)",
-        "fileSize": 104517,
+        "fileSize": 104516,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -68,18 +68,18 @@
         ],
         "iconUrl": "https://anivortex.in/images/anivortex_logo_transparent.webp",
         "apiVersion": 1,
-        "fileHash": "sha256-7dca1cc7d32e5273e1c132ea3e3e3dba3319d722c75001828064a1fa6f78f1af"
+        "fileHash": "sha256-7d7f7ae4c8092932e1de096b2221c9de748792d597c6d536ed08548adec3f929"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/KisskhProvider.cs3",
         "status": 1,
-        "version": 19,
+        "version": 1,
         "name": "KisskhProvider",
         "internalName": "KisskhProvider",
         "authors": [
             "Phisher98,Hexated,Peerless"
         ],
-        "fileSize": 39475,
+        "fileSize": 39474,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -90,7 +90,7 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=kisskh.co&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-5a6f39bd0a59e19195c36c6e6c27b5f970093be32c2c4b1ee0ad4ff541b8a13c",
+        "fileHash": "sha256-e605dfb776fd8a4d501b42a12bc81719150e54040cf3bf901961105fe4e21438",
         "jarFileSize": 158159,
         "jarUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/KisskhProvider.jar",
         "jarHash": "sha256-134ee2a9765dfebfa9436c73d9dd4ee5c7b38f598f07327cc5d3a614e054167e"
@@ -98,14 +98,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBoxProvider.cs3",
         "status": 1,
-        "version": 26,
+        "version": 1,
         "name": "MovieBoxProvider",
         "internalName": "MovieBoxProvider",
         "authors": [
             "NivinCNC,Phisher98"
         ],
         "description": "Multi Language Movies and Series Provider",
-        "fileSize": 73112,
+        "fileSize": 73111,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -114,12 +114,12 @@
         ],
         "iconUrl": "https://github.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/raw/refs/heads/master/MovieBoxProvider/icon.png",
         "apiVersion": 1,
-        "fileHash": "sha256-46ca2cf2ef99de081ff8926d960070ea4c05c6e78ebfaa11b0132f42ac3b57e5"
+        "fileHash": "sha256-e25ab3e85dbae06b51e4101c56cd1321cd0b372bdc4d64d272391f1ac888cbac"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Movies4U.cs3",
         "status": 1,
-        "version": 7,
+        "version": 1,
         "name": "Movies4U",
         "internalName": "Movies4U",
         "authors": [
@@ -135,7 +135,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movies4u.png",
         "apiVersion": 1,
-        "fileHash": "sha256-d4032c35da583a892d863384dd86adf8dab59b3f761ae423e6c74ab26004dee2",
+        "fileHash": "sha256-2c1a5fa0d06fdc96ed2a50aafa86f908c4e029bf1b7fe3187a78f65a814dd745",
         "jarFileSize": 375169,
         "jarUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Movies4U.jar",
         "jarHash": "sha256-960dcdaebfc2bd5b7cdd2ea35f89c945ba57871e64e9cbd344e4f66164a3a8e4"
@@ -143,7 +143,7 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/StreamPlay.cs3",
         "status": 1,
-        "version": 653,
+        "version": 1,
         "name": "StreamPlay",
         "internalName": "StreamPlay",
         "authors": [
@@ -151,7 +151,7 @@
             "Hexated"
         ],
         "description": "#1 best extention based on MultiAPI",
-        "fileSize": 975594,
+        "fileSize": 975592,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -164,6 +164,6 @@
         ],
         "iconUrl": "https://i3.wp.com/yt3.googleusercontent.com/ytc/AIdro_nCBArSmvOc6o-k2hTYpLtQMPrKqGtAw_nC20rxm70akA=s900-c-k-c0x00ffffff-no-rj?ssl=1",
         "apiVersion": 1,
-        "fileHash": "sha256-4f740b864dc4b6d9ae396b7d96f6cb406f14aaa03faaf5503460ce82908b51d0"
+        "fileHash": "sha256-ccf2612691ae1443cc8ee33c086c5f92df308738e21c4ea8e7ea87137db3527a"
     }
 ]
