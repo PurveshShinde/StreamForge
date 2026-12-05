@@ -1,0 +1,169 @@
+[
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Bollyflix.cs3",
+        "status": 1,
+        "version": 33,
+        "name": "Bollyflix",
+        "internalName": "Bollyflix",
+        "authors": [
+            "megix"
+        ],
+        "description": "Movies and Series upto 4K",
+        "fileSize": 38226,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "TvSeries",
+            "Movie",
+            "AsianDrama",
+            "Anime"
+        ],
+        "iconUrl": "https://raw.githubusercontent.com/SaurabhKaperwan/CSX/refs/heads/master/Bollyflix/icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-bcd71ae4b3b4638e0c8f5e8077d698f84beba2c90162f13ff3cfeb1e1a1dc36f"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/CineStream.cs3",
+        "status": 1,
+        "version": 487,
+        "name": "CineStream",
+        "internalName": "CineStream",
+        "authors": [
+            "megix"
+        ],
+        "description": "One stop solution for Movies, Series, Anime, AsianDrama and Torrents",
+        "fileSize": 696064,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "TvSeries",
+            "Movie",
+            "AsianDrama",
+            "Anime",
+            "Torrent"
+        ],
+        "iconUrl": "https://github.com/SaurabhKaperwan/CSX/raw/refs/heads/master/CineStream/icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-eff689245a9ebffa4ee5a1128d4e5c8faade3fa3e861281ac7ad7bdbf804cd88"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/AniVortex.cs3",
+        "status": 1,
+        "version": 17,
+        "name": "AniVortex",
+        "internalName": "AniVortex",
+        "authors": [
+            "Phisher98"
+        ],
+        "description": "AniVortex \u2014 Anime, movies & TV series streaming (reconstructed from GPLv3+ v17 binary)",
+        "fileSize": 104402,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA",
+            "TvSeries",
+            "Movie"
+        ],
+        "iconUrl": "https://anivortex.in/images/anivortex_logo_transparent.webp",
+        "apiVersion": 1,
+        "fileHash": "sha256-22a0c9c1e242edbb9387e2d38df666a5a5aee50423d0a294bf43338ffeedfb8f"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/KisskhProvider.cs3",
+        "status": 1,
+        "version": 19,
+        "name": "KisskhProvider",
+        "internalName": "KisskhProvider",
+        "authors": [
+            "Phisher98,Hexated,Peerless"
+        ],
+        "fileSize": 39475,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Anime",
+            "Movie"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=kisskh.co&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-5a6f39bd0a59e19195c36c6e6c27b5f970093be32c2c4b1ee0ad4ff541b8a13c",
+        "jarFileSize": 158159,
+        "jarUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/KisskhProvider.jar",
+        "jarHash": "sha256-134ee2a9765dfebfa9436c73d9dd4ee5c7b38f598f07327cc5d3a614e054167e"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBoxProvider.cs3",
+        "status": 1,
+        "version": 26,
+        "name": "MovieBoxProvider",
+        "internalName": "MovieBoxProvider",
+        "authors": [
+            "NivinCNC,Phisher98"
+        ],
+        "description": "Multi Language Movies and Series Provider",
+        "fileSize": 72748,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://github.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/raw/refs/heads/master/MovieBoxProvider/icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-f8efb968b683ca1a5496a5c891af6bc159cd7f8f9e87498f8eece2e42bed0b6f"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Movies4U.cs3",
+        "status": 1,
+        "version": 7,
+        "name": "Movies4U",
+        "internalName": "Movies4U",
+        "authors": [
+            "Phisher98"
+        ],
+        "description": "Movies4u",
+        "fileSize": 73950,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/Icons/movies4u.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-8b17c38d5bd84290c30e37335324e5c51f4abbb632b2ce19b2385ddddc135464",
+        "jarFileSize": 362099,
+        "jarUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Movies4U.jar",
+        "jarHash": "sha256-d463ad5eb8e40d3db055315d4f608db14a8a593ec1167b61467ff53fb4a13e1a"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/StreamPlay.cs3",
+        "status": 1,
+        "version": 653,
+        "name": "StreamPlay",
+        "internalName": "StreamPlay",
+        "authors": [
+            "Phisher98",
+            "Hexated"
+        ],
+        "description": "#1 best extention based on MultiAPI",
+        "fileSize": 975594,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Anime",
+            "Movie",
+            "Cartoon",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://i3.wp.com/yt3.googleusercontent.com/ytc/AIdro_nCBArSmvOc6o-k2hTYpLtQMPrKqGtAw_nC20rxm70akA=s900-c-k-c0x00ffffff-no-rj?ssl=1",
+        "apiVersion": 1,
+        "fileHash": "sha256-4f740b864dc4b6d9ae396b7d96f6cb406f14aaa03faaf5503460ce82908b51d0"
+    }
+]

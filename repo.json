@@ -1,0 +1,8 @@
+{
+  "name": "StreamForge",
+  "description": "StreamForge personal CloudStream repository",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/plugins.json"
+  ]
+}
