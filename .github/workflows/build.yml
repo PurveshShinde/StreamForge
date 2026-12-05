@@ -52,7 +52,10 @@ jobs:
           java-version: 17
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses || true
 
       - name: Configure secrets for CineStream, KisskhProvider, and StreamPlay
         env:
@@ -134,6 +137,8 @@ jobs:
           python3 scripts/metadata/generate_repo_json.py \
             --repo "${{ github.repository }}" \
             --branch "builds" \
+            --name "StreamForge" \
+            --description "StreamForge personal CloudStream repository" \
             --output "$GITHUB_WORKSPACE/builds/repo.json"
 
       - name: Validate repository metadata and .cs3 packages
