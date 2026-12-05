@@ -2,7 +2,7 @@
 
 import org.jetbrains.kotlin.konan.properties.Properties
 
-version = 653
+version = 1
 
 android {
     buildFeatures {

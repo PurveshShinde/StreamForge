@@ -1,6 +1,6 @@
 import org.jetbrains.kotlin.konan.properties.Properties
 
-version = 17
+version = 1
 
 android {
     namespace = "com.AniVortex"
