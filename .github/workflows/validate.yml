@@ -1,0 +1,43 @@
+name: Validate PR Builds
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: 17
+
+      - name: Setup Android SDK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses || true
+
+      - name: Build and validate all plugins
+        run: |
+          chmod +x gradlew
+          ./gradlew make makePluginsJson --no-daemon
+          mkdir -p build/cs3-dist
+          find extensions -path "*/build/*.cs3" -exec cp -f {} build/cs3-dist/ \;
+          python3 scripts/metadata/generate_repo_json.py \
+            --repo "${{ github.repository }}" \
+            --output build/repo.json
+          python3 scripts/validation/validate_repo.py \
+            --repo-json build/repo.json \
+            --plugins-json build/plugins.json \
+            --cs3-dir build/cs3-dist

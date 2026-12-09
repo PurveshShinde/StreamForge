@@ -1,0 +1,21 @@
+[
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "MovieSync",
+        "internalName": "MovieSync",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync.",
+        "fileSize": 163196,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "tvTypes": [
+            "Others"
+        ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-f7a82230f503f3ff8bd4d1848488250c0e884de0425c36583b312fb0a8cc6894"
+    }
+]
