@@ -1,5 +1,85 @@
 [
     {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/10xFlix.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "10xFlix",
+        "internalName": "10xFlix",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream and download movies from 10xFlix",
+        "fileSize": 18942,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-3a84655e23ad4607b6983108ef89b42dac0bfcc02a284ec5eaaa6b7cbb6dcd11"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/1Movies.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "1Movies",
+        "internalName": "1Movies",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV shows from 1Movies",
+        "fileSize": 31120,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-a4212d85b1acf541193e836d88813e1e066ce3b71548750169e0f7098fb4dbf4"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Cineby.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Cineby",
+        "internalName": "Cineby",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV shows from Cineby",
+        "fileSize": 36700,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-8e8172651f537a914a4a77405b18af81437dc9bc46fce6759d5428bde9de4a90"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MoviBox.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "MoviBox",
+        "internalName": "MoviBox",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV shows from MoviBox",
+        "fileSize": 24914,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-b85ff38453243fcf0d2b49e173a8a794a95148ec06838f4c4210c261e9a12c59"
+    },
+    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
         "status": 1,
         "version": 1,
@@ -19,6 +99,26 @@
         "fileHash": "sha256-f7a82230f503f3ff8bd4d1848488250c0e884de0425c36583b312fb0a8cc6894"
     },
     {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Novafork.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Novafork",
+        "internalName": "Novafork",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV shows from Novafork",
+        "fileSize": 27514,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-12d3bf205085484294c21a7fff8cc76f08023c3b80733dd75264481c9da0c4d5"
+    },
+    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Streamex.cs3",
         "status": 1,
         "version": 1,
@@ -28,7 +128,7 @@
             "PurveshShinde"
         ],
         "description": "Stream movies and TV shows from Streamex",
-        "fileSize": 31760,
+        "fileSize": 34886,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -37,6 +137,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Streamex/streamex_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-7f702290a7a204ed4a6661a74ec656e53c45a67b21705cd6efc19088411528bc"
+        "fileHash": "sha256-2f7513366a730f2f3a35c35d69a95913b8b4a14b4efa51f1b34851ef511a1940"
     }
 ]

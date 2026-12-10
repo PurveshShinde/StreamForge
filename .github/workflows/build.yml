@@ -64,7 +64,7 @@ jobs:
           if [[ -n "${{ inputs.plugin }}" ]]; then
             ./gradlew "${{ inputs.plugin }}:make" makePluginsJson --no-daemon
           else
-            ./gradlew :MovieSync:make makePluginsJson --no-daemon
+            ./gradlew make makePluginsJson --no-daemon
           fi
 
       - name: Stage artifacts and generate repo.json

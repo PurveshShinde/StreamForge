@@ -90,10 +90,64 @@ class StreamexProvider : MainAPI() {
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
 
+    override suspend fun quickSearch(query: String): List<SearchResponse> =
+        searchSite(query.trim())
+
     override suspend fun search(query: String): List<SearchResponse> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+
+        // Step 1: Direct site search
+        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return it }
+
+        // Step 2: Punctuation stripped
+        val normalized = cleanQuery
+            .replace(Regex("[':\\-–—]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.isNotEmpty() && normalized != cleanQuery) {
+            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        // Step 3: IMDb typo & alternate-title auto-correct
+        val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
+        if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
+            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        // Step 4: Keyword safety net (longest word >= 4 chars)
+        val sourceForKeyword = canonicalTitle ?: normalized.ifEmpty { cleanQuery }
+        val longestWord = sourceForKeyword
+            .split(Regex("[\\s':\\-–—]+"))
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+            .maxByOrNull { it.length }
+        if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
+            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        return emptyList()
+    }
+
+    private suspend fun searchSite(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val doc = app.get("$mainUrl/search?q=$encoded", headers = baseHeaders()).document
         return doc.select("article.content-card.sx-card").mapNotNull { it.toSearchResponse() }
+    }
+
+    private suspend fun fetchImdbCanonicalTitle(query: String): String? {
+        return runCatching {
+            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            val text = app.get(
+                "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
+                headers = mapOf("User-Agent" to USER_AGENT)
+            ).text
+            JSONObject(text).optJSONArray("d")
+                ?.optJSONObject(0)
+                ?.optString("l")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     override suspend fun load(url: String): LoadResponse? {

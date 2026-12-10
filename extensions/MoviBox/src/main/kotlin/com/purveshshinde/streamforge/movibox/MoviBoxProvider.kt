@@ -1,0 +1,367 @@
+package com.purveshshinde.streamforge.movibox
+
+import com.lagradost.cloudstream3.Actor
+import com.lagradost.cloudstream3.ActorData
+import com.lagradost.cloudstream3.HomePageList
+import com.lagradost.cloudstream3.HomePageResponse
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.Score
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newSubtitleFile
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesSearchResponse
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import com.lagradost.cloudstream3.utils.getQualityFromName
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+class MoviBoxProvider : MainAPI() {
+    override var mainUrl = "https://movibox.net"
+    override var name = "MoviBox"
+    override val hasMainPage = true
+    override var lang = "en"
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+
+    override val mainPage = mainPageOf(
+        "home" to "Home",
+        "trending" to "Trending"
+    )
+
+    companion object {
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
+
+    private fun apiHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Referer" to referer,
+        "Origin" to mainUrl,
+        "x-client-info" to """{"timezone":"UTC"}"""
+    )
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (request.data == "home") {
+            if (page > 1) return newHomePageResponse(emptyList(), hasNext = false)
+            val text = app.get("$mainUrl/wefeed-h5api-bff/home", headers = apiHeaders()).text
+            val ops = JSONObject(text).optJSONObject("data")?.optJSONArray("operatingList")
+                ?: return newHomePageResponse(emptyList(), hasNext = false)
+
+            val lists = mutableListOf<HomePageList>()
+            for (i in 0 until ops.length()) {
+                val op = ops.optJSONObject(i) ?: continue
+                val title = op.optString("title").trim().ifEmpty { continue }
+                val subjects = op.optJSONArray("subjects") ?: continue
+                val items = (0 until subjects.length()).mapNotNull { idx ->
+                    subjects.optJSONObject(idx)?.toSearchResponse()
+                }
+                if (items.isNotEmpty()) {
+                    lists.add(HomePageList(title, items))
+                }
+            }
+            return newHomePageResponse(lists, hasNext = false)
+        }
+
+        val apiPage = (page - 1).coerceAtLeast(0)
+        val text = app.get(
+            "$mainUrl/wefeed-h5api-bff/subject/trending?page=$apiPage&perPage=18",
+            headers = apiHeaders()
+        ).text
+        val list = JSONObject(text).optJSONObject("data")?.optJSONArray("subjectList")
+            ?: JSONArray()
+        val items = (0 until list.length()).mapNotNull { idx ->
+            list.optJSONObject(idx)?.toSearchResponse()
+        }
+        return newHomePageResponse(HomePageList(request.name, items), hasNext = items.size >= 18)
+    }
+
+    override suspend fun quickSearch(query: String): List<SearchResponse> =
+        searchSite(query.trim())
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+
+        // Step 1: Direct site search
+        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return it }
+
+        // Step 2: Punctuation stripped
+        val normalized = cleanQuery
+            .replace(Regex("[':\\-–—]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.isNotEmpty() && normalized != cleanQuery) {
+            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        // Step 3: IMDb typo & alternate-title auto-correct
+        val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
+        if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
+            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        // Step 4: Keyword safety net (longest word >= 4 chars)
+        val sourceForKeyword = canonicalTitle ?: normalized.ifEmpty { cleanQuery }
+        val longestWord = sourceForKeyword
+            .split(Regex("[\\s':\\-–—]+"))
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+            .maxByOrNull { it.length }
+        if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
+            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+
+        return emptyList()
+    }
+
+    private suspend fun searchSite(query: String): List<SearchResponse> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val doc = app.get(
+            "$mainUrl/searchResult?keyword=$encoded",
+            headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")
+        ).document
+        val nuxtRaw = doc.selectFirst("script#__NUXT_DATA__")?.data()?.takeIf { it.isNotBlank() }
+            ?: return emptyList()
+        val arr = runCatching { JSONArray(nuxtRaw) }.getOrNull() ?: return emptyList()
+        val root = resolveNuxt(arr, 0, 0) as? JSONObject ?: return emptyList()
+        val dataObj = root.optJSONObject("data") ?: return emptyList()
+
+        for (key in dataObj.keys()) {
+            val block = dataObj.optJSONObject(key)?.optJSONObject("data") ?: continue
+            val items = block.optJSONArray("items") ?: continue
+            return (0 until items.length()).mapNotNull { idx ->
+                items.optJSONObject(idx)?.toSearchResponse()
+            }
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchImdbCanonicalTitle(query: String): String? {
+        return runCatching {
+            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            val text = app.get(
+                "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
+                headers = mapOf("User-Agent" to USER_AGENT)
+            ).text
+            JSONObject(text).optJSONArray("d")
+                ?.optJSONObject(0)
+                ?.optString("l")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    override suspend fun load(url: String): LoadResponse? {
+        val subjectId = Regex("""[?&]id=(\d+)""").find(url)?.groupValues?.get(1) ?: return null
+        val text = app.get(
+            "$mainUrl/wefeed-h5api-bff/detail?subjectId=$subjectId",
+            headers = apiHeaders(url)
+        ).text
+        val dataObj = JSONObject(text).optJSONObject("data") ?: return null
+        val subject = dataObj.optJSONObject("subject") ?: return null
+
+        val title = subject.optString("title").trim().ifEmpty { return null }
+        val detailPath = subject.optString("detailPath").trim()
+        val subjectType = subject.optInt("subjectType", 1)
+        val plot = subject.optString("description").trim().ifEmpty { null }
+        val poster = subject.optJSONObject("cover")?.optString("url")?.trim()?.ifEmpty { null }
+        val year = subject.optString("releaseDate").take(4).toIntOrNull()
+        val genres = subject.optString("genre")
+            .split(",")
+            .mapNotNull { it.trim().takeIf { g -> g.isNotEmpty() } }
+        val rating = subject.optString("imdbRatingValue").trim().ifEmpty { null }
+
+        val stars = dataObj.optJSONArray("stars")
+        val actors = mutableListOf<ActorData>()
+        if (stars != null) {
+            for (i in 0 until stars.length()) {
+                val star = stars.optJSONObject(i) ?: continue
+                val actorName = star.optString("name").trim().ifEmpty { continue }
+                val avatar = star.optString("avatarUrl").trim().ifEmpty { null }
+                actors.add(ActorData(Actor(actorName, avatar)))
+            }
+        }
+
+        val isTv = subjectType == 2 || subjectType == 7
+        return if (isTv) {
+            val seasons = dataObj.optJSONObject("resource")?.optJSONArray("seasons") ?: JSONArray()
+            val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
+            for (i in 0 until seasons.length()) {
+                val seasonObj = seasons.optJSONObject(i) ?: continue
+                val se = seasonObj.optInt("se", 1)
+                val maxEp = seasonObj.optInt("maxEp", 1).coerceAtLeast(1)
+                for (ep in 1..maxEp) {
+                    val epPayload = JSONObject().apply {
+                        put("subjectId", subjectId)
+                        put("detailPath", detailPath)
+                        put("se", se)
+                        put("ep", ep)
+                    }.toString()
+                    episodes.add(
+                        newEpisode(epPayload) {
+                            this.season = se
+                            this.episode = ep
+                            this.name = "Episode $ep"
+                        }
+                    )
+                }
+            }
+            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = genres
+                this.score = Score.from10(rating)
+                this.actors = actors
+            }
+        } else {
+            val moviePayload = JSONObject().apply {
+                put("subjectId", subjectId)
+                put("detailPath", detailPath)
+                put("se", 0)
+                put("ep", 0)
+            }.toString()
+            newMovieLoadResponse(title, url, TvType.Movie, moviePayload) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = genres
+                this.score = Score.from10(rating)
+                this.actors = actors
+            }
+        }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val payload = runCatching { JSONObject(data) }.getOrNull() ?: return false
+        val subjectId = payload.optString("subjectId").takeIf { it.isNotBlank() } ?: return false
+        val detailPath = payload.optString("detailPath").takeIf { it.isNotBlank() } ?: return false
+        val se = payload.optInt("se", 0)
+        val ep = payload.optInt("ep", 0)
+
+        val headers = apiHeaders("$mainUrl/movies/$detailPath")
+        var found = false
+
+        runCatching {
+            val playText = app.get(
+                "$mainUrl/wefeed-h5api-bff/subject/play?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
+                headers = headers
+            ).text
+            val streams = JSONObject(playText).optJSONObject("data")?.optJSONArray("streams")
+            if (streams != null) {
+                for (i in 0 until streams.length()) {
+                    val s = streams.optJSONObject(i) ?: continue
+                    val streamUrl = s.optString("url").trim().ifEmpty { continue }
+                    val res = s.optString("resolutions").trim()
+                    val quality = getQualityFromName(if (res.isNotEmpty()) "${res}p" else "")
+                    val label = if (res.isNotEmpty()) "$name ${res}p" else name
+                    callback.invoke(
+                        newExtractorLink(
+                            source = name,
+                            name = label,
+                            url = streamUrl,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "$mainUrl/"
+                            this.quality = quality
+                        }
+                    )
+                    found = true
+                }
+            }
+        }
+
+        runCatching {
+            val dlText = app.get(
+                "$mainUrl/wefeed-h5api-bff/subject/download?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
+                headers = headers
+            ).text
+            val captions = JSONObject(dlText).optJSONObject("data")?.optJSONArray("captions")
+            if (captions != null) {
+                for (i in 0 until captions.length()) {
+                    val cap = captions.optJSONObject(i) ?: continue
+                    val subUrl = cap.optString("url").trim().ifEmpty { continue }
+                    val lanName = cap.optString("lanName").trim()
+                        .ifEmpty { cap.optString("lan").trim().ifEmpty { "Subtitle" } }
+                    subtitleCallback.invoke(newSubtitleFile(lanName, subUrl))
+                }
+            }
+        }
+
+        return found
+    }
+
+    private fun JSONObject.toSearchResponse(): SearchResponse? {
+        val subjectId = optString("subjectId").trim().ifEmpty { return null }
+        val detailPath = optString("detailPath").trim().ifEmpty { "item" }
+        val title = optString("title").trim().ifEmpty { return null }
+        val subjectType = optInt("subjectType", 1)
+        val poster = optJSONObject("cover")?.optString("url")?.trim()?.ifEmpty { null }
+        val rating = optString("imdbRatingValue").trim().ifEmpty { null }
+        val url = "$mainUrl/detail/$detailPath?id=$subjectId"
+        val isTv = subjectType == 2 || subjectType == 7
+
+        return if (isTv) {
+            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                this.posterUrl = poster
+                this.score = Score.from10(rating)
+            }
+        } else {
+            newMovieSearchResponse(title, url, TvType.Movie) {
+                this.posterUrl = poster
+                this.score = Score.from10(rating)
+            }
+        }
+    }
+
+    private fun resolveNuxt(arr: JSONArray, idx: Int, depth: Int): Any? {
+        if (depth > 14 || idx < 0 || idx >= arr.length()) return null
+        val value = arr.opt(idx)
+        return when (value) {
+            is JSONArray -> {
+                val first = value.opt(0)
+                if (value.length() >= 2 && first is String &&
+                    (first == "Reactive" || first == "ShallowReactive" || first == "Ref" || first == "ShallowRef")
+                ) {
+                    val targetIdx = value.optInt(1, -1)
+                    if (targetIdx >= 0) resolveNuxt(arr, targetIdx, depth + 1) else value
+                } else {
+                    val out = JSONArray()
+                    for (i in 0 until value.length()) {
+                        val el = value.opt(i)
+                        if (el is Int) out.put(resolveNuxt(arr, el, depth + 1)) else out.put(el)
+                    }
+                    out
+                }
+            }
+            is JSONObject -> {
+                val out = JSONObject()
+                for (key in value.keys()) {
+                    val el = value.opt(key)
+                    if (el is Int) out.put(key, resolveNuxt(arr, el, depth + 1)) else out.put(key, el)
+                }
+                out
+            }
+            else -> value
+        }
+    }
+}
