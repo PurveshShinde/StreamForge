@@ -17,5 +17,26 @@
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-f7a82230f503f3ff8bd4d1848488250c0e884de0425c36583b312fb0a8cc6894"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Streamex.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Streamex",
+        "internalName": "Streamex",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV shows from Streamex",
+        "fileSize": 20856,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Streamex/streamex_logo.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-74bc2083d147f2ec2828123f7fb8211b489fda8cabdbfa130df7a0ca3097efbc"
     }
 ]
