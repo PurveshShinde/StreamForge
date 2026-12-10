@@ -172,7 +172,8 @@ class StreamexProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val doc = app.get(url, headers = baseHeaders()).document
+        val targetUrl = fixUrl(url)
+        val doc = app.get(targetUrl, headers = baseHeaders()).document
         val title = doc.selectFirst("h2.sx-dp-title")?.text()?.trim()
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: return null
@@ -207,7 +208,7 @@ class StreamexProvider : MainAPI() {
                 val data = JSONObject().apply {
                     put("type", "tv")
                     put("epUrl", fixUrl(epPath))
-                    put("watchUrl", url)
+                    put("watchUrl", targetUrl)
                 }.toString()
                 newEpisode(data) {
                     this.name = epTitle
@@ -216,7 +217,7 @@ class StreamexProvider : MainAPI() {
                     this.posterUrl = epThumb
                 }
             }
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            newTvSeriesLoadResponse(title, targetUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.plot = plot
@@ -232,10 +233,10 @@ class StreamexProvider : MainAPI() {
             val sourcesArray = runCatching { JSONArray(sourcesRaw) }.getOrDefault(JSONArray())
             val data = JSONObject().apply {
                 put("type", "movie")
-                put("watchUrl", url)
+                put("watchUrl", targetUrl)
                 put("sources", sourcesArray)
             }.toString()
-            newMovieLoadResponse(title, url, TvType.Movie, data) {
+            newMovieLoadResponse(title, targetUrl, TvType.Movie, data) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.plot = plot
@@ -288,9 +289,10 @@ class StreamexProvider : MainAPI() {
         val results = coroutineScope {
             embedUrls.map { embedUrl ->
                 async {
-                    withTimeoutOrNull(8_000L) {
+                    val isEmbedo = embedUrl.contains("embedo.cc", ignoreCase = true)
+                    withTimeoutOrNull(if (isEmbedo) 15_000L else 8_000L) {
                         runCatching {
-                            if (embedUrl.contains("embedo.cc", ignoreCase = true)) {
+                            if (isEmbedo) {
                                 extractEmbedo(embedUrl, subtitleCallback, callback)
                             } else {
                                 loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)

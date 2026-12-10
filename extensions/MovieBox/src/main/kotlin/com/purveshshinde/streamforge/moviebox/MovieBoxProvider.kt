@@ -49,7 +49,7 @@ class MovieBoxProvider : MainAPI() {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val EXCLUDED_GENRE_REGEX =
-            Regex("""\b(?:Reality|Talk[\s-]*Show|Variety|Documentary|News|Soap|Game[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
+            Regex("""\b(?:Reality|Talk[\s-]*Show|Variety|Documentary|News|Soap|Game[\s-]*Show|Hotshot|Modern[\s-]*Drama|Short)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun apiHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(

@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
+import java.net.URI
 import java.net.URLEncoder
 
 class MoviesModProvider : MainAPI() {
@@ -64,10 +65,28 @@ class MoviesModProvider : MainAPI() {
         "Referer" to referer
     )
 
+    private var resolvedMainUrl: String? = null
+
+    private suspend fun activeMainUrl(): String {
+        resolvedMainUrl?.let { return it }
+        val finalUrl = runCatching {
+            app.get("$mainUrl/", headers = baseHeaders(), interceptor = cfKiller).url
+        }.getOrNull()
+        val origin = finalUrl?.let {
+            runCatching {
+                val u = URI(it)
+                "${u.scheme}://${u.authority}"
+            }.getOrNull()
+        } ?: mainUrl
+        resolvedMainUrl = origin
+        return origin
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
+        val origin = activeMainUrl()
+        val base = if (request.data.isEmpty()) "$origin/" else "$origin/${request.data}"
         val url = if (page <= 1) base else "${base}page/$page/"
-        val doc = app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
+        val doc = app.get(url, headers = baseHeaders(origin), interceptor = cfKiller).document
         doc.select("aside, .sidebar, .widget, footer").remove()
         val isNsfw = request.data.contains("adult")
         var items = doc.select("article.latestPost").mapNotNull { it.toSearchResponse(isNsfw) }
@@ -120,8 +139,9 @@ class MoviesModProvider : MainAPI() {
     }
 
     private suspend fun searchSite(query: String): List<SearchResponse> {
+        val origin = activeMainUrl()
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val doc = app.get("$mainUrl/?s=$encoded", headers = baseHeaders(), interceptor = cfKiller).document
+        val doc = app.get("$origin/?s=$encoded", headers = baseHeaders(origin), interceptor = cfKiller).document
         doc.select("aside, .sidebar, .widget, footer").remove()
         val container = doc.selectFirst("#content_box, main, #content, .latestPost-container") ?: doc
         return container.select("article.latestPost").mapNotNull { it.toSearchResponse(false) }

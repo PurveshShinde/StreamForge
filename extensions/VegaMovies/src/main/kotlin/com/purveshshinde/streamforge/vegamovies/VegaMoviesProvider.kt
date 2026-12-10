@@ -18,6 +18,7 @@ import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.getQualityFromName
 import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -117,14 +118,29 @@ class VegaMoviesProvider : MainAPI() {
     }
 
     private suspend fun searchSite(query: String): List<SearchResponse> {
+        val homeResp = runCatching {
+            app.get("$mainUrl/", headers = baseHeaders(), interceptor = cfKiller)
+        }.getOrNull()
+        val cookies = homeResp?.cookies ?: emptyMap()
+        val userHash = homeResp?.text?.let {
+            Regex("""dle_login_hash\s*=\s*['"]([^'"]+)['"]""").find(it)?.groupValues?.get(1)
+        }
+
         val encoded = URLEncoder.encode(query, "UTF-8")
         val getUrl = "$mainUrl/index.php?do=search&subaction=search&story=$encoded"
         val doc = runCatching {
-            app.get(getUrl, headers = baseHeaders(), interceptor = cfKiller).document
+            app.get(getUrl, cookies = cookies, headers = baseHeaders(), interceptor = cfKiller).document
         }.getOrNull() ?: runCatching {
+            val form = buildMap {
+                put("do", "search")
+                put("subaction", "search")
+                put("story", query)
+                if (!userHash.isNullOrBlank()) put("user_hash", userHash)
+            }
             app.post(
                 "$mainUrl/index.php?do=search",
-                data = mapOf("do" to "search", "subaction" to "search", "story" to query),
+                data = form,
+                cookies = cookies,
                 headers = baseHeaders(),
                 interceptor = cfKiller
             ).document
@@ -176,15 +192,17 @@ class VegaMoviesProvider : MainAPI() {
         val plot = doc.selectFirst(".post-content p, .story-text p")?.text()?.trim()
         val year = YEAR_REGEX.find(title)?.groupValues?.get(1)?.toIntOrNull()
 
-        val recommendations = doc.select(".related-post li a[href]")
-            .mapNotNull { a ->
+        val recommendations = doc.select(".related-post li")
+            .mapNotNull { li ->
+                val a = li.selectFirst("a[href]") ?: return@mapNotNull null
                 val rHref = fixUrl(a.attr("href"))
                 val rTitle = a.text().trim().ifEmpty { return@mapNotNull null }
+                val rPoster = fixUrlNull(li.selectFirst("img")?.attr("src"))
                 val isTv = SERIES_TITLE_REGEX.containsMatchIn(rTitle)
                 if (isTv) {
-                    newTvSeriesSearchResponse(rTitle, rHref, TvType.TvSeries) { this.posterUrl = poster }
+                    newTvSeriesSearchResponse(rTitle, rHref, TvType.TvSeries) { this.posterUrl = rPoster }
                 } else {
-                    newMovieSearchResponse(rTitle, rHref, TvType.Movie) { this.posterUrl = poster }
+                    newMovieSearchResponse(rTitle, rHref, TvType.Movie) { this.posterUrl = rPoster }
                 }
             }
             .distinctBy { it.url }
@@ -199,7 +217,12 @@ class VegaMoviesProvider : MainAPI() {
                 lower.contains("hubcloud.") || lower.contains("gdflix.") ||
                 lower.contains("vegadrive.")
             ) {
-                linkArr.put(href)
+                val qLabel = Regex("""\b(480p|720p|1080p|2160p|4K)\b""", RegexOption.IGNORE_CASE)
+                    .find(a.text())?.value?.uppercase() ?: ""
+                linkArr.put(JSONObject().apply {
+                    put("url", href)
+                    put("q", qLabel)
+                })
             }
         }
 
@@ -227,31 +250,58 @@ class VegaMoviesProvider : MainAPI() {
         val watchUrl = payload.optString("watchUrl", "$mainUrl/")
         val linksArr = payload.optJSONArray("links") ?: return false
         val rawLinks = (0 until linksArr.length()).mapNotNull { i ->
-            linksArr.optString(i).takeIf { it.isNotBlank() }
-        }.distinct()
+            val obj = linksArr.optJSONObject(i)
+            if (obj != null) {
+                val u = obj.optString("url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                u to obj.optString("q")
+            } else {
+                val u = linksArr.optString(i).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                u to ""
+            }
+        }.distinctBy { it.first }
 
         val resolvedHosts = coroutineScope {
-            rawLinks.map { rawUrl ->
+            rawLinks.map { (rawUrl, qLabel) ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
-                            if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
+                            val hosts = if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
                                 resolveNeodrive(rawUrl, watchUrl)
                             } else {
                                 listOf(unwrapShrinkme(rawUrl))
                             }
+                            hosts.map { it to qLabel }
                         }.getOrDefault(emptyList())
                     } ?: emptyList()
                 }
             }.awaitAll()
-        }.flatten().distinct()
+        }.flatten().distinctBy { it.first }
 
         val results = coroutineScope {
-            resolvedHosts.map { hostUrl ->
+            resolvedHosts.map { (hostUrl, qLabel) ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
-                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                            val taggedCallback: (ExtractorLink) -> Unit = { link ->
+                                if (qLabel.isNotBlank() && !link.name.contains(qLabel, ignoreCase = true)) {
+                                    @Suppress("DEPRECATION")
+                                    callback.invoke(
+                                        ExtractorLink(
+                                            source = link.source,
+                                            name = "${link.name} [$qLabel]",
+                                            url = link.url,
+                                            referer = link.referer,
+                                            quality = getQualityFromName(qLabel).takeIf { it > 0 } ?: link.quality,
+                                            type = link.type,
+                                            headers = link.headers,
+                                            extractorData = link.extractorData
+                                        )
+                                    )
+                                } else {
+                                    callback.invoke(link)
+                                }
+                            }
+                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, taggedCallback)
                         }.getOrDefault(false)
                     } ?: false
                 }
