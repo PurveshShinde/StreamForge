@@ -60,27 +60,6 @@
         "fileHash": "sha256-19f5a053e0593e874bc110412abe56ca2107459ef8e6eb285238424c164a182c"
     },
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/HDHub4u.cs3",
-        "status": 1,
-        "version": 1,
-        "name": "HDHub4u",
-        "internalName": "HDHub4u",
-        "authors": [
-            "PurveshShinde"
-        ],
-        "description": "Stream and download movies and web series from HDHub4u",
-        "fileSize": 27286,
-        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
-        "language": "hi",
-        "tvTypes": [
-            "Movie",
-            "TvSeries",
-            "NSFW"
-        ],
-        "apiVersion": 1,
-        "fileHash": "sha256-8c93ba9239fa80cd6a2e21ca6934f44499fc1a1be08d63baab6dda3966f101ee"
-    },
-    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
         "status": 1,
         "version": 1,
