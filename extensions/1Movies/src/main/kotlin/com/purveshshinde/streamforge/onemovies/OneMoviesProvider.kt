@@ -31,6 +31,10 @@ import com.lagradost.cloudstream3.utils.JsUnpacker
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
@@ -46,9 +50,9 @@ class OneMoviesProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
+        "watch-movies-online/" to "Featured Movies",
+        "watch-series-online/" to "Featured TV Shows",
         "home/" to "Home",
-        "watch-movies-online/" to "Movies",
-        "watch-series-online/" to "TV Shows",
         "genre/action/" to "Action",
         "genre/horror/" to "Horror",
         "genre/fantasy/" to "Fantasy",
@@ -117,7 +121,8 @@ class OneMoviesProvider : MainAPI() {
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -128,7 +133,8 @@ class OneMoviesProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -137,7 +143,9 @@ class OneMoviesProvider : MainAPI() {
     private suspend fun searchSite(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val doc = app.get("$mainUrl/search?keyword=$encoded", headers = baseHeaders()).document
-        return doc.select(".flw-item").mapNotNull { it.toSearchResponse() }
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        val container = doc.selectFirst(".film_list-wrap, main, #main-wrapper") ?: doc
+        return container.select(".flw-item").mapNotNull { it.toSearchResponse() }
     }
 
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
@@ -147,12 +155,26 @@ class OneMoviesProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -309,16 +331,22 @@ class OneMoviesProvider : MainAPI() {
             }
         }
 
-        val results = serverLinks.amap { (serverName, link) ->
-            runCatching {
-                if (link.contains("kaembed.net", ignoreCase = true) ||
-                    link.contains("vidmoly", ignoreCase = true)
-                ) {
-                    extractKaembed(serverName, link, callback)
-                } else {
-                    loadExtractor(link, "$mainUrl/", subtitleCallback, callback)
+        val results = coroutineScope {
+            serverLinks.map { (serverName, link) ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            if (link.contains("kaembed.net", ignoreCase = true) ||
+                                link.contains("vidmoly", ignoreCase = true)
+                            ) {
+                                extractKaembed(serverName, link, callback)
+                            } else {
+                                loadExtractor(link, "$mainUrl/", subtitleCallback, callback)
+                            }
+                        }.getOrDefault(false)
+                    } ?: false
                 }
-            }.getOrDefault(false)
+            }.awaitAll()
         }
 
         return results.any { it }

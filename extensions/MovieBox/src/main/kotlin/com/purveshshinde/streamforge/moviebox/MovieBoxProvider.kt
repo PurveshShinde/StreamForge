@@ -1,11 +1,11 @@
-package com.purveshshinde.streamforge.movibox
+package com.purveshshinde.streamforge.moviebox
 
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.Score
@@ -23,16 +23,19 @@ import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.getQualityFromName
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-class MoviBoxProvider : MainAPI() {
+class MovieBoxProvider : MainAPI() {
     override var mainUrl = "https://movibox.net"
-    override var name = "MoviBox"
+    override var name = "MovieBox"
     override val hasMainPage = true
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
@@ -45,6 +48,8 @@ class MoviBoxProvider : MainAPI() {
     companion object {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private val EXCLUDED_GENRE_REGEX =
+            Regex("""\b(?:Reality|Talk[\s-]*Show|Variety|Documentary|News|Soap|Game[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun apiHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -65,15 +70,25 @@ class MoviBoxProvider : MainAPI() {
             for (i in 0 until ops.length()) {
                 val op = ops.optJSONObject(i) ?: continue
                 val title = op.optString("title").trim().ifEmpty { continue }
+                if (EXCLUDED_GENRE_REGEX.containsMatchIn(title) || title.contains("Short TV", true)) continue
                 val subjects = op.optJSONArray("subjects") ?: continue
                 val items = (0 until subjects.length()).mapNotNull { idx ->
-                    subjects.optJSONObject(idx)?.toSearchResponse()
+                    val sub = subjects.optJSONObject(idx) ?: return@mapNotNull null
+                    val genre = sub.optString("genre")
+                    val st = sub.optInt("subjectType", 1)
+                    if (st != 1 && st != 2) return@mapNotNull null
+                    if (EXCLUDED_GENRE_REGEX.containsMatchIn(genre)) return@mapNotNull null
+                    sub.toSearchResponse()
                 }
                 if (items.isNotEmpty()) {
                     lists.add(HomePageList(title, items))
                 }
             }
-            return newHomePageResponse(lists, hasNext = false)
+            // Ensure first HomePageList is Movies/Series (prefer Trending or Cinema)
+            val sorted = lists.sortedByDescending {
+                it.name.contains("Trending", true) || it.name.contains("Cinema", true) || it.name.contains("Hollywood", true)
+            }
+            return newHomePageResponse(sorted, hasNext = false)
         }
 
         val apiPage = (page - 1).coerceAtLeast(0)
@@ -84,9 +99,13 @@ class MoviBoxProvider : MainAPI() {
         val list = JSONObject(text).optJSONObject("data")?.optJSONArray("subjectList")
             ?: JSONArray()
         val items = (0 until list.length()).mapNotNull { idx ->
-            list.optJSONObject(idx)?.toSearchResponse()
+            val sub = list.optJSONObject(idx) ?: return@mapNotNull null
+            val st = sub.optInt("subjectType", 1)
+            val genre = sub.optString("genre")
+            if ((st != 1 && st != 2) || EXCLUDED_GENRE_REGEX.containsMatchIn(genre)) return@mapNotNull null
+            sub.toSearchResponse()
         }
-        return newHomePageResponse(HomePageList(request.name, items), hasNext = items.size >= 18)
+        return newHomePageResponse(HomePageList(request.name, items), hasNext = items.size >= 10)
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> =
@@ -97,7 +116,7 @@ class MoviBoxProvider : MainAPI() {
         if (cleanQuery.isEmpty()) return emptyList()
 
         // Step 1: Direct site search
-        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return it }
+        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return rankByTokenOverlap(it, cleanQuery) }
 
         // Step 2: Punctuation stripped
         val normalized = cleanQuery
@@ -105,13 +124,14 @@ class MoviBoxProvider : MainAPI() {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (normalized.isNotEmpty() && normalized != cleanQuery) {
-            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return it }
+            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return rankByTokenOverlap(it, normalized) }
         }
 
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -122,7 +142,8 @@ class MoviBoxProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -157,12 +178,26 @@ class MoviBoxProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -199,7 +234,7 @@ class MoviBoxProvider : MainAPI() {
         val isTv = subjectType == 2 || subjectType == 7
         return if (isTv) {
             val seasons = dataObj.optJSONObject("resource")?.optJSONArray("seasons") ?: JSONArray()
-            val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
+            val episodes = mutableListOf<Episode>()
             for (i in 0 until seasons.length()) {
                 val seasonObj = seasons.optJSONObject(i) ?: continue
                 val se = seasonObj.optInt("se", 1)
@@ -259,55 +294,69 @@ class MoviBoxProvider : MainAPI() {
         val ep = payload.optInt("ep", 0)
 
         val headers = apiHeaders("$mainUrl/movies/$detailPath")
-        var found = false
 
-        runCatching {
-            val playText = app.get(
-                "$mainUrl/wefeed-h5api-bff/subject/play?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
-                headers = headers
-            ).text
-            val streams = JSONObject(playText).optJSONObject("data")?.optJSONArray("streams")
-            if (streams != null) {
-                for (i in 0 until streams.length()) {
-                    val s = streams.optJSONObject(i) ?: continue
-                    val streamUrl = s.optString("url").trim().ifEmpty { continue }
-                    val res = s.optString("resolutions").trim()
-                    val quality = getQualityFromName(if (res.isNotEmpty()) "${res}p" else "")
-                    val label = if (res.isNotEmpty()) "$name ${res}p" else name
-                    callback.invoke(
-                        newExtractorLink(
-                            source = name,
-                            name = label,
-                            url = streamUrl,
-                            type = ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = "$mainUrl/"
-                            this.quality = quality
+        val results = coroutineScope {
+            val playTask = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        var emitted = false
+                        val playText = app.get(
+                            "$mainUrl/wefeed-h5api-bff/subject/play?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
+                            headers = headers
+                        ).text
+                        val streams = JSONObject(playText).optJSONObject("data")?.optJSONArray("streams")
+                        if (streams != null) {
+                            for (i in 0 until streams.length()) {
+                                val s = streams.optJSONObject(i) ?: continue
+                                val streamUrl = s.optString("url").trim().ifEmpty { continue }
+                                val res = s.optString("resolutions").trim()
+                                val quality = getQualityFromName(if (res.isNotEmpty()) "${res}p" else "")
+                                val label = if (res.isNotEmpty()) "$name ${res}p" else name
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = name,
+                                        name = label,
+                                        url = streamUrl,
+                                        type = ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.referer = "$mainUrl/"
+                                        this.quality = quality
+                                    }
+                                )
+                                emitted = true
+                            }
                         }
-                    )
-                    found = true
-                }
+                        emitted
+                    }.getOrDefault(false)
+                } ?: false
             }
+
+            val subTask = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        val dlText = app.get(
+                            "$mainUrl/wefeed-h5api-bff/subject/download?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
+                            headers = headers
+                        ).text
+                        val captions = JSONObject(dlText).optJSONObject("data")?.optJSONArray("captions")
+                        if (captions != null) {
+                            for (i in 0 until captions.length()) {
+                                val cap = captions.optJSONObject(i) ?: continue
+                                val subUrl = cap.optString("url").trim().ifEmpty { continue }
+                                val lanName = cap.optString("lanName").trim()
+                                    .ifEmpty { cap.optString("lan").trim().ifEmpty { "Subtitle" } }
+                                subtitleCallback.invoke(newSubtitleFile(lanName, subUrl))
+                            }
+                        }
+                    }
+                }
+                false
+            }
+
+            listOf(playTask, subTask).awaitAll()
         }
 
-        runCatching {
-            val dlText = app.get(
-                "$mainUrl/wefeed-h5api-bff/subject/download?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
-                headers = headers
-            ).text
-            val captions = JSONObject(dlText).optJSONObject("data")?.optJSONArray("captions")
-            if (captions != null) {
-                for (i in 0 until captions.length()) {
-                    val cap = captions.optJSONObject(i) ?: continue
-                    val subUrl = cap.optString("url").trim().ifEmpty { continue }
-                    val lanName = cap.optString("lanName").trim()
-                        .ifEmpty { cap.optString("lan").trim().ifEmpty { "Subtitle" } }
-                    subtitleCallback.invoke(newSubtitleFile(lanName, subUrl))
-                }
-            }
-        }
-
-        return found
+        return results.any { it }
     }
 
     private fun JSONObject.toSearchResponse(): SearchResponse? {

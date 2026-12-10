@@ -27,6 +27,10 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
@@ -43,8 +47,13 @@ class CinebyProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
-        "movies" to "Movies",
-        "tv" to "TV Shows"
+        "movies" to "Trending Movies",
+        "tv" to "Trending TV Shows",
+        "movies/genre/action" to "Action Movies",
+        "movies/genre/horror" to "Horror Movies",
+        "movies/genre/sci-fi" to "Sci-Fi Movies",
+        "tv/genre/drama" to "Drama Series",
+        "tv/genre/action-adventure" to "Action & Adventure Series"
     )
 
     companion object {
@@ -95,7 +104,8 @@ class CinebyProvider : MainAPI() {
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -106,7 +116,8 @@ class CinebyProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -115,7 +126,9 @@ class CinebyProvider : MainAPI() {
     private suspend fun searchSite(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val doc = app.get("$mainUrl/search?q=$encoded&type=all", headers = baseHeaders()).document
-        return doc.select("article.content-card").mapNotNull { it.toSearchResponse() }
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        val container = doc.selectFirst(".content-grid, main, #main-content") ?: doc
+        return container.select("article.content-card").mapNotNull { it.toSearchResponse() }
     }
 
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
@@ -125,12 +138,26 @@ class CinebyProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -156,13 +183,18 @@ class CinebyProvider : MainAPI() {
         val isTv = url.contains("/tv/") || episodeElements.isNotEmpty()
 
         return if (isTv) {
+            val seasonNums = episodeElements.mapNotNull { it.attr("data-season").toIntOrNull() }.distinct()
+            val tmdbEpMeta = fetchTmdbSeasonMeta(title, year, seasonNums)
+
             val episodes = episodeElements.mapNotNull { el ->
                 val seasonNum = el.attr("data-season").toIntOrNull() ?: return@mapNotNull null
                 val epNum = el.attr("data-episode").toIntOrNull() ?: return@mapNotNull null
                 val epPath = el.attr("data-episode-url").trim().takeIf { it.isNotEmpty() }
                     ?: return@mapNotNull null
-                val epTitle = el.selectFirst(".episode-title, .ep-title")?.text()?.trim()
-                    ?.ifEmpty { null } ?: "Episode $epNum"
+                val meta = tmdbEpMeta[seasonNum to epNum]
+                val epTitle = el.selectFirst(".episode-title, .ep-title")?.text()?.trim()?.ifEmpty { null }
+                    ?: meta?.first
+                    ?: "Episode $epNum"
                 val data = JSONObject().apply {
                     put("type", "tv")
                     put("epUrl", fixUrl(epPath))
@@ -172,6 +204,8 @@ class CinebyProvider : MainAPI() {
                     this.name = epTitle
                     this.season = seasonNum
                     this.episode = epNum
+                    this.posterUrl = meta?.second
+                    this.description = meta?.third
                 }
             }
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
@@ -235,8 +269,14 @@ class CinebyProvider : MainAPI() {
             (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
         }
 
-        val embedUrls = serverPaths.amap { rawPath ->
-            runCatching { resolveEmbedUrls(rawPath, watchUrl) }.getOrDefault(emptyList())
+        val embedUrls = coroutineScope {
+            serverPaths.map { rawPath ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching { resolveEmbedUrls(rawPath, watchUrl) }.getOrDefault(emptyList())
+                    } ?: emptyList()
+                }
+            }.awaitAll()
         }.flatten().distinct()
 
         // Keyless OpenSubtitles v3 fallback when TMDB ID is present in embed URL
@@ -249,17 +289,70 @@ class CinebyProvider : MainAPI() {
             emitOpenSubtitlesFallback(mType, tmdbId, sNum, eNum, subtitleCallback)
         }
 
-        val results = embedUrls.amap { embedUrl ->
-            runCatching {
-                if (embedUrl.contains("embedo.cc", ignoreCase = true)) {
-                    extractEmbedo(embedUrl, subtitleCallback, callback)
-                } else {
-                    loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+        val results = coroutineScope {
+            embedUrls.map { embedUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            if (embedUrl.contains("embedo.cc", ignoreCase = true)) {
+                                extractEmbedo(embedUrl, subtitleCallback, callback)
+                            } else {
+                                loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+                            }
+                        }.getOrDefault(false)
+                    } ?: false
                 }
-            }.getOrDefault(false)
+            }.awaitAll()
         }
 
         return results.any { it }
+    }
+
+    private suspend fun fetchTmdbSeasonMeta(
+        title: String,
+        year: Int?,
+        seasonNumbers: List<Int>
+    ): Map<Pair<Int, Int>, Triple<String?, String?, String?>> {
+        if (seasonNumbers.isEmpty()) return emptyMap()
+        return runCatching {
+            val q = URLEncoder.encode(title, "UTF-8")
+            val yParam = if (year != null) "&first_air_date_year=$year" else ""
+            val searchText = app.get(
+                "$TMDB_API/search/tv?api_key=$TMDB_KEY&language=en-US&query=$q$yParam",
+                headers = mapOf("User-Agent" to USER_AGENT)
+            ).text
+            val tmdbId = JSONObject(searchText).optJSONArray("results")
+                ?.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 } ?: return emptyMap()
+
+            val out = mutableMapOf<Pair<Int, Int>, Triple<String?, String?, String?>>()
+            coroutineScope {
+                seasonNumbers.map { sNum ->
+                    async {
+                        withTimeoutOrNull(5_000L) {
+                            runCatching {
+                                val sText = app.get(
+                                    "$TMDB_API/tv/$tmdbId/season/$sNum?api_key=$TMDB_KEY&language=en-US",
+                                    headers = mapOf("User-Agent" to USER_AGENT)
+                                ).text
+                                val epArr = JSONObject(sText).optJSONArray("episodes") ?: return@runCatching
+                                for (i in 0 until epArr.length()) {
+                                    val ep = epArr.optJSONObject(i) ?: continue
+                                    val eNum = ep.optInt("episode_number", 0)
+                                    if (eNum <= 0) continue
+                                    val epName = ep.optString("name").trim().ifEmpty { null }
+                                    val still = ep.optString("still_path")
+                                        .takeIf { it.startsWith("/") }
+                                        ?.let { "https://image.tmdb.org/t/p/w300$it" }
+                                    val overview = ep.optString("overview").trim().ifEmpty { null }
+                                    out[sNum to eNum] = Triple(epName, still, overview)
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            out
+        }.getOrDefault(emptyMap())
     }
 
     private suspend fun emitOpenSubtitlesFallback(

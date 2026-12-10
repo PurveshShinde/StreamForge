@@ -1,12 +1,12 @@
-package com.purveshshinde.streamforge.movibox
+package com.purveshshinde.streamforge.moviebox
 
 import android.content.Context
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class MoviBoxPlugin : Plugin() {
+class MovieBoxPlugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(MoviBoxProvider())
+        registerMainAPI(MovieBoxProvider())
     }
 }

@@ -8,7 +8,6 @@ import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.fixUrlNull
@@ -18,6 +17,10 @@ import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
@@ -41,6 +44,7 @@ class TenXFlixProvider : MainAPI() {
     companion object {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -52,7 +56,11 @@ class TenXFlixProvider : MainAPI() {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
         val url = if (page <= 1) base else "${base}page/$page/"
         val doc = app.get(url, headers = baseHeaders()).document
-        val items = doc.select(".thumb figure").mapNotNull { it.toSearchResponse() }
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        var items = doc.select(".thumb figure").mapNotNull { it.toSearchResponse() }
+        if (request.data.isEmpty()) {
+            items = items.filterNot { EXCLUDED_CAROUSEL_REGEX.containsMatchIn(it.name) }
+        }
         val hasNext = doc.selectFirst("a[href*=page/${page + 1}]") != null
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
@@ -79,7 +87,8 @@ class TenXFlixProvider : MainAPI() {
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -90,7 +99,8 @@ class TenXFlixProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -99,7 +109,9 @@ class TenXFlixProvider : MainAPI() {
     private suspend fun searchSite(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val doc = app.get("$mainUrl/?s=$encoded", headers = baseHeaders()).document
-        return doc.select(".thumb figure").mapNotNull { it.toSearchResponse() }
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        val container = doc.selectFirst(".home-wrapper, .thumbnail-wrapper, main, #content") ?: doc
+        return container.select(".thumb figure").mapNotNull { it.toSearchResponse() }
     }
 
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
@@ -109,12 +121,26 @@ class TenXFlixProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -123,10 +149,20 @@ class TenXFlixProvider : MainAPI() {
             ?: return null
         val title = rawTitle.replace(Regex("""\s*\|\s*(?:1080p|720p|480p|2160p|4K|ESubs).*""", RegexOption.IGNORE_CASE), "").trim()
         val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
-        val poster = fixUrlNull(
-            doc.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: doc.selectFirst(".entry-content img, .single-post img, article img")?.attr("src")
-        )
+
+        val posterCandidates = buildList {
+            doc.selectFirst("meta[property=og:image]")?.attr("content")?.let { add(it) }
+            doc.select(".post-thumbnail img, .entry-content img, .single-post img, img.aligncenter").forEach { img ->
+                listOf("data-src", "data-lazy-src", "src").forEach { attr ->
+                    img.attr(attr).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                }
+            }
+        }
+        val poster = fixUrlNull(posterCandidates.firstOrNull { isRealPoster(it) })
+
+        val recommendations = doc.select(".related-wrapper .thumb figure")
+            .mapNotNull { it.toSearchResponse() }
+            .distinctBy { it.url }
 
         val linkArr = JSONArray()
         doc.select("a[href]").forEach { a ->
@@ -135,7 +171,7 @@ class TenXFlixProvider : MainAPI() {
             if (!href.startsWith("http")) return@forEach
             val lowerHref = href.lowercase()
             val lowerText = text.lowercase()
-            if (lowerHref.contains("10xflix.buzz") || lowerHref.contains("t.me/") ||
+            if (lowerHref.contains("10xflix.") || lowerHref.contains("t.me/") ||
                 lowerHref.contains("themoviesflix") || lowerHref.contains("blogger.googleusercontent")
             ) {
                 return@forEach
@@ -158,6 +194,7 @@ class TenXFlixProvider : MainAPI() {
         return newMovieLoadResponse(title, url, TvType.Movie, data) {
             this.posterUrl = poster
             this.year = year
+            this.recommendations = recommendations
         }
     }
 
@@ -174,20 +211,32 @@ class TenXFlixProvider : MainAPI() {
             linksArr.optString(i).takeIf { it.isNotBlank() }
         }.distinct()
 
-        val resolvedHosts = rawLinks.amap { rawUrl ->
-            runCatching {
-                if (rawUrl.contains("mobilejsr.me/view/", ignoreCase = true)) {
-                    unlockMobileJsr(rawUrl, watchUrl)
-                } else {
-                    listOf(rawUrl)
+        val resolvedHosts = coroutineScope {
+            rawLinks.map { rawUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            if (rawUrl.contains("mobilejsr.me/view/", ignoreCase = true)) {
+                                unlockMobileJsr(rawUrl, watchUrl)
+                            } else {
+                                listOf(rawUrl)
+                            }
+                        }.getOrDefault(emptyList())
+                    } ?: emptyList()
                 }
-            }.getOrDefault(emptyList())
+            }.awaitAll()
         }.flatten().distinct()
 
-        val results = resolvedHosts.amap { hostUrl ->
-            runCatching {
-                loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
-            }.getOrDefault(false)
+        val results = coroutineScope {
+            resolvedHosts.map { hostUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }.awaitAll()
         }
 
         return results.any { it }
@@ -219,6 +268,15 @@ class TenXFlixProvider : MainAPI() {
         }
     }
 
+    private fun isRealPoster(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.startsWith("http") &&
+            !lower.contains("logo") &&
+            !lower.contains("favicon") &&
+            !lower.contains("icon") &&
+            !lower.contains("10xflix")
+    }
+
     private fun Element.toSearchResponse(): SearchResponse? {
         val anchor = selectFirst("a[href]") ?: return null
         val href = fixUrl(anchor.attr("href"))
@@ -228,7 +286,9 @@ class TenXFlixProvider : MainAPI() {
             .ifEmpty { anchor.text().trim() }
         if (rawTitle.isEmpty()) return null
         val title = rawTitle.replace(Regex("""\s*\|\s*(?:1080p|720p|480p|2160p|4K|ESubs).*""", RegexOption.IGNORE_CASE), "").trim()
-        val poster = fixUrlNull(img?.attr("src"))
+        val imgUrl = listOf("data-src", "data-lazy-src", "src")
+            .firstNotNullOfOrNull { attr -> img?.attr(attr)?.trim()?.takeIf { isRealPoster(it) } }
+        val poster = fixUrlNull(imgUrl)
         return newMovieSearchResponse(title, href, TvType.Movie) {
             this.posterUrl = poster
         }

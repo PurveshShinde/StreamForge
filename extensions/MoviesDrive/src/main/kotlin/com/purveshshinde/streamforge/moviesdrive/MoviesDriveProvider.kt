@@ -1,6 +1,5 @@
 package com.purveshshinde.streamforge.moviesdrive
 
-import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
@@ -9,7 +8,6 @@ import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.fixUrlNull
@@ -22,6 +20,10 @@ import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
@@ -52,6 +54,7 @@ class MoviesDriveProvider : MainAPI() {
         private val SERIES_TITLE_REGEX = Regex("""\b(?:Season\s*\d+|S\d{1,2}|Web[\s-]*Series|Episodes?)\b""", RegexOption.IGNORE_CASE)
         private val SEASON_NUM_REGEX = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+        private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -63,21 +66,25 @@ class MoviesDriveProvider : MainAPI() {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
         val url = if (page <= 1) base else "${base}page/$page/"
         val doc = app.get(url, headers = baseHeaders()).document
+        doc.select("aside, .sidebar, .widget, footer").remove()
         val isNsfw = request.data.contains("18")
-        val items = doc.select("a:has(.poster-card)").mapNotNull { it.toSearchResponse(isNsfw) }
+        var items = doc.select("a:has(.poster-card)").mapNotNull { it.toSearchResponse(isNsfw) }
+        if (request.data.isEmpty()) {
+            items = items.filterNot { EXCLUDED_CAROUSEL_REGEX.containsMatchIn(it.name) }
+        }
         val hasNext = doc.selectFirst("a[href*=page/${page + 1}]") != null
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> =
-        searchSite(query.trim())
+        searchPhpPage(query.trim(), 1)
 
     override suspend fun search(query: String): List<SearchResponse> {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return emptyList()
 
         // Step 1: Direct site search
-        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return it }
+        searchSite(cleanQuery).takeIf { it.isNotEmpty() }?.let { return rankByTokenOverlap(it, cleanQuery) }
 
         // Step 2: Punctuation stripped
         val normalized = cleanQuery
@@ -85,13 +92,14 @@ class MoviesDriveProvider : MainAPI() {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (normalized.isNotEmpty() && normalized != cleanQuery) {
-            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return it }
+            searchSite(normalized).takeIf { it.isNotEmpty() }?.let { return rankByTokenOverlap(it, normalized) }
         }
 
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -102,16 +110,24 @@ class MoviesDriveProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
     }
 
-    private suspend fun searchSite(query: String): List<SearchResponse> {
+    private suspend fun searchSite(query: String): List<SearchResponse> = coroutineScope {
+        val p1 = async { runCatching { searchPhpPage(query, 1) }.getOrDefault(emptyList()) }
+        val p2 = async { runCatching { searchPhpPage(query, 2) }.getOrDefault(emptyList()) }
+        val htmlSearch = async { runCatching { searchHtml(query) }.getOrDefault(emptyList()) }
+        (p1.await() + p2.await() + htmlSearch.await()).distinctBy { it.url }
+    }
+
+    private suspend fun searchPhpPage(query: String, page: Int): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val text = app.get(
-            "$mainUrl/search.php?q=$encoded&page=1",
+            "$mainUrl/search.php?q=$encoded&page=$page",
             headers = baseHeaders()
         ).text
         val hits = runCatching { JSONObject(text).optJSONArray("hits") }.getOrNull() ?: return emptyList()
@@ -130,6 +146,14 @@ class MoviesDriveProvider : MainAPI() {
         }
     }
 
+    private suspend fun searchHtml(query: String): List<SearchResponse> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val doc = app.get("$mainUrl/?s=$encoded", headers = baseHeaders()).document
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        val container = doc.selectFirst("#moviesGridMain, main, #content") ?: doc
+        return container.select("a:has(.poster-card)").mapNotNull { it.toSearchResponse(false) }
+    }
+
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
         return runCatching {
             val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
@@ -137,12 +161,26 @@ class MoviesDriveProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -166,15 +204,22 @@ class MoviesDriveProvider : MainAPI() {
             .mapNotNull { it.attr("href").trim() }
             .filter { h ->
                 h.contains("hubcloud", true) || h.contains("gdflix", true) ||
-                    h.contains("only-apis", true) || h.contains("vcloud", true)
+                    h.contains("only-apis", true) || h.contains("vcloud", true) ||
+                    h.contains("pixeldrain", true)
             }
             .distinct()
 
         val isSeries = SERIES_TITLE_REGEX.containsMatchIn(title) || url.contains("season", true)
         if (isSeries && mdriveLinks.isNotEmpty()) {
             val epMap = linkedMapOf<Int, MutableList<String>>()
-            mdriveLinks.amap { mdUrl ->
-                runCatching { parseMdriveEpisodes(mdUrl) }.getOrDefault(emptyMap())
+            coroutineScope {
+                mdriveLinks.map { mdUrl ->
+                    async {
+                        withTimeoutOrNull(8_000L) {
+                            runCatching { parseMdriveEpisodes(mdUrl) }.getOrDefault(emptyMap())
+                        } ?: emptyMap()
+                    }
+                }.awaitAll()
             }.forEach { map ->
                 map.forEach { (epNum, hosts) ->
                     epMap.getOrPut(epNum) { mutableListOf() }.addAll(hosts)
@@ -231,17 +276,63 @@ class MoviesDriveProvider : MainAPI() {
             val mdUrls = (0 until mdArr.length()).mapNotNull { i ->
                 mdArr.optString(i).takeIf { it.isNotBlank() }
             }
-            mdUrls.amap { mdUrl ->
-                runCatching { parseMdriveMovieLinks(mdUrl) }.getOrDefault(emptyList())
+            coroutineScope {
+                mdUrls.map { mdUrl ->
+                    async {
+                        withTimeoutOrNull(8_000L) {
+                            runCatching { parseMdriveMovieLinks(mdUrl) }.getOrDefault(emptyList())
+                        } ?: emptyList()
+                    }
+                }.awaitAll()
             }.flatten().let { allHosts.addAll(it) }
         }
 
-        val results = allHosts.distinct().amap { hostUrl ->
-            runCatching {
-                loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
-            }.getOrDefault(false)
+        val prioritizedHosts = allHosts.distinct().sortedBy { hostPriority(it) }
+
+        val wrappedCallback: (ExtractorLink) -> Unit = { link ->
+            val headersWithDefaults = buildMap {
+                put("User-Agent", USER_AGENT)
+                put("Referer", link.referer.ifBlank { "$mainUrl/" })
+                put("Origin", mainUrl)
+                putAll(link.headers)
+            }
+            callback.invoke(
+                ExtractorLink(
+                    source = link.source,
+                    name = link.name,
+                    url = link.url,
+                    referer = link.referer.ifBlank { "$mainUrl/" },
+                    quality = link.quality,
+                    type = link.type,
+                    headers = headersWithDefaults,
+                    extractorData = link.extractorData
+                )
+            )
+        }
+
+        val results = coroutineScope {
+            prioritizedHosts.map { hostUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, wrappedCallback)
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }.awaitAll()
         }
         return results.any { it }
+    }
+
+    private fun hostPriority(url: String): Int {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("pixeldrain") -> 0
+            lower.contains("hubcloud") -> 1
+            lower.contains("gdflix") -> 2
+            lower.contains("only-apis") -> 3
+            else -> 4
+        }
     }
 
     private suspend fun parseMdriveEpisodes(mdUrl: String): Map<Int, List<String>> {

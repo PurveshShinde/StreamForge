@@ -13,7 +13,6 @@ import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newEpisode
@@ -24,9 +23,19 @@ import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.javascript.Context
+import org.mozilla.javascript.Function
+import java.net.URI
 import java.net.URLEncoder
 
 class NovaforkProvider : MainAPI() {
@@ -37,8 +46,8 @@ class NovaforkProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
-        "trending/movie/week" to "Trending Movies",
-        "trending/tv/week" to "Trending TV Shows",
+        "discover/movie" to "Trending Movies",
+        "discover/tv" to "Trending TV Shows",
         "movie/popular" to "Popular Movies",
         "tv/popular" to "Popular TV Shows",
         "movie/top_rated" to "Top Rated Movies",
@@ -51,6 +60,10 @@ class NovaforkProvider : MainAPI() {
         private const val TMDB_API = "https://api.tmdb.org/3"
         private const val TMDB_KEY = "e1a8efff4415028c5c266b3fcd50db6e"
         private const val TMDB_IMG = "https://image.tmdb.org/t/p"
+        private const val EMBEDO_ORIGIN = "https://embedo.cc"
+        private const val WITHOUT_GENRES = "99,10764,10767,10763,10766,10768"
+        private val EXCLUDED_GENRE_IDS = setOf(99, 10764, 10767, 10763, 10766, 10768)
+        private val EMBEDO_CFG_REGEX = Regex("""(\{"api"\s*:\s*"[^"]+"[^<]*\})""")
     }
 
     private fun tmdbUrl(path: String, extra: String = ""): String {
@@ -61,14 +74,26 @@ class NovaforkProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val typeHint = if (request.data.contains("tv")) "tv" else "movie"
+        val extra = if (request.data.startsWith("discover/")) {
+            "page=$page&sort_by=popularity.desc&without_genres=$WITHOUT_GENRES"
+        } else {
+            "page=$page"
+        }
         val text = app.get(
-            tmdbUrl(request.data, "page=$page"),
+            tmdbUrl(request.data, extra),
             headers = mapOf("User-Agent" to USER_AGENT)
         ).text
         val json = JSONObject(text)
         val results = json.optJSONArray("results") ?: JSONArray()
         val items = (0 until results.length()).mapNotNull { idx ->
-            results.optJSONObject(idx)?.toSearchResponse(typeHint)
+            val obj = results.optJSONObject(idx) ?: return@mapNotNull null
+            val gIds = obj.optJSONArray("genre_ids")
+            if (gIds != null) {
+                for (g in 0 until gIds.length()) {
+                    if (gIds.optInt(g) in EXCLUDED_GENRE_IDS) return@mapNotNull null
+                }
+            }
+            obj.toSearchResponse(typeHint)
         }
         val totalPages = json.optInt("total_pages", 1)
         return newHomePageResponse(HomePageList(request.name, items), hasNext = page < totalPages)
@@ -96,7 +121,8 @@ class NovaforkProvider : MainAPI() {
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -107,7 +133,8 @@ class NovaforkProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -135,12 +162,26 @@ class NovaforkProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -198,35 +239,41 @@ class NovaforkProvider : MainAPI() {
                 if (sNum > 0) sNum else null
             }
 
-            val episodes = seasonNumbers.amap { sNum ->
-                runCatching {
-                    val sText = app.get(
-                        tmdbUrl("tv/$tmdbId/season/$sNum"),
-                        headers = mapOf("User-Agent" to USER_AGENT)
-                    ).text
-                    val epArr = JSONObject(sText).optJSONArray("episodes") ?: JSONArray()
-                    (0 until epArr.length()).mapNotNull { idx ->
-                        val epObj = epArr.optJSONObject(idx) ?: return@mapNotNull null
-                        val epNum = epObj.optInt("episode_number", 0)
-                        if (epNum <= 0) return@mapNotNull null
-                        val epData = JSONObject().apply {
-                            put("tmdbId", tmdbId)
-                            put("imdbId", imdbId ?: "")
-                            put("type", "tv")
-                            put("season", sNum)
-                            put("episode", epNum)
-                        }.toString()
-                        newEpisode(epData) {
-                            this.name = epObj.optString("name").trim().ifEmpty { "Episode $epNum" }
-                            this.season = sNum
-                            this.episode = epNum
-                            this.description = epObj.optString("overview").trim().ifEmpty { null }
-                            this.posterUrl = epObj.optString("still_path")
-                                .takeIf { it.startsWith("/") }
-                                ?.let { "$TMDB_IMG/w300$it" }
-                        }
+            val episodes = coroutineScope {
+                seasonNumbers.map { sNum ->
+                    async {
+                        withTimeoutOrNull(8_000L) {
+                            runCatching {
+                                val sText = app.get(
+                                    tmdbUrl("tv/$tmdbId/season/$sNum"),
+                                    headers = mapOf("User-Agent" to USER_AGENT)
+                                ).text
+                                val epArr = JSONObject(sText).optJSONArray("episodes") ?: JSONArray()
+                                (0 until epArr.length()).mapNotNull { idx ->
+                                    val epObj = epArr.optJSONObject(idx) ?: return@mapNotNull null
+                                    val epNum = epObj.optInt("episode_number", 0)
+                                    if (epNum <= 0) return@mapNotNull null
+                                    val epData = JSONObject().apply {
+                                        put("tmdbId", tmdbId)
+                                        put("imdbId", imdbId ?: "")
+                                        put("type", "tv")
+                                        put("season", sNum)
+                                        put("episode", epNum)
+                                    }.toString()
+                                    newEpisode(epData) {
+                                        this.name = epObj.optString("name").trim().ifEmpty { "Episode $epNum" }
+                                        this.season = sNum
+                                        this.episode = epNum
+                                        this.description = epObj.optString("overview").trim().ifEmpty { null }
+                                        this.posterUrl = epObj.optString("still_path")
+                                            .takeIf { it.startsWith("/") }
+                                            ?.let { "$TMDB_IMG/w300$it" }
+                                    }
+                                }
+                            }.getOrDefault(emptyList<Episode>())
+                        } ?: emptyList()
                     }
-                }.getOrDefault(emptyList<Episode>())
+                }.awaitAll()
             }.flatten()
 
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
@@ -274,23 +321,10 @@ class NovaforkProvider : MainAPI() {
         val season = payload.optInt("season", 1)
         val episode = payload.optInt("episode", 1)
 
-        // OpenSubtitles v3 multi-language subtitle fallback
-        if (imdbId != null) {
-            runCatching {
-                val subEndpoint = if (isTv) {
-                    "https://opensubtitles-v3.strem.io/subtitles/series/$imdbId:$season:$episode.json"
-                } else {
-                    "https://opensubtitles-v3.strem.io/subtitles/movie/$imdbId.json"
-                }
-                val subText = app.get(subEndpoint, headers = mapOf("User-Agent" to USER_AGENT)).text
-                val subs = JSONObject(subText).optJSONArray("subtitles") ?: JSONArray()
-                for (i in 0 until subs.length()) {
-                    val sub = subs.optJSONObject(i) ?: continue
-                    val subUrl = sub.optString("url").trim().ifEmpty { continue }
-                    val subLang = sub.optString("lang").trim().ifEmpty { "en" }
-                    subtitleCallback.invoke(newSubtitleFile(subLang, subUrl))
-                }
-            }
+        val embedoUrl = if (isTv) {
+            "$EMBEDO_ORIGIN/embed/tv/$tmdbId/$season/$episode"
+        } else {
+            "$EMBEDO_ORIGIN/embed/movie/$tmdbId"
         }
 
         val embedUrls = buildList {
@@ -323,13 +357,235 @@ class NovaforkProvider : MainAPI() {
             }
         }
 
-        val results = embedUrls.amap { embedUrl ->
-            runCatching {
-                loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
-            }.getOrDefault(false)
+        val results = coroutineScope {
+            val subTask = async {
+                withTimeoutOrNull(8_000L) {
+                    if (imdbId != null) {
+                        runCatching {
+                            val subEndpoint = if (isTv) {
+                                "https://opensubtitles-v3.strem.io/subtitles/series/$imdbId:$season:$episode.json"
+                            } else {
+                                "https://opensubtitles-v3.strem.io/subtitles/movie/$imdbId.json"
+                            }
+                            val subText = app.get(subEndpoint, headers = mapOf("User-Agent" to USER_AGENT)).text
+                            val subs = JSONObject(subText).optJSONArray("subtitles") ?: JSONArray()
+                            for (i in 0 until subs.length()) {
+                                val sub = subs.optJSONObject(i) ?: continue
+                                val subUrl = sub.optString("url").trim().ifEmpty { continue }
+                                val subLang = sub.optString("lang").trim().ifEmpty { "en" }
+                                subtitleCallback.invoke(newSubtitleFile(subLang, subUrl))
+                            }
+                        }
+                    }
+                    false
+                } ?: false
+            }
+
+            val embedoTask = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching { extractEmbedo(embedoUrl, subtitleCallback, callback) }.getOrDefault(false)
+                } ?: false
+            }
+
+            val hostTasks = embedUrls.map { embedUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }
+
+            (listOf(subTask, embedoTask) + hostTasks).awaitAll()
         }
 
         return results.any { it }
+    }
+
+    private suspend fun extractEmbedo(
+        embedUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val embedHtml = app.get(embedUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).text
+        val cfgMatch = EMBEDO_CFG_REGEX.find(embedHtml) ?: return false
+        val cfgJson = runCatching { JSONObject(cfgMatch.groupValues[1]) }.getOrNull() ?: return false
+        val apiPath = cfgJson.optString("api").takeIf { it.isNotBlank() } ?: return false
+
+        val origin = runCatching {
+            val uri = URI(embedUrl)
+            "${uri.scheme}://${uri.authority}"
+        }.getOrDefault(EMBEDO_ORIGIN)
+
+        val apiHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to embedUrl, "Origin" to origin)
+        val helloText = app.get("$origin/api/hello", headers = apiHeaders).text
+        val helloJson = runCatching { JSONObject(helloText) }.getOrNull() ?: return false
+        val token = helloJson.optString("c").takeIf { it.isNotBlank() } ?: return false
+        val kPath = helloJson.optString("k").takeIf { it.isNotBlank() } ?: return false
+        val word = token.split(".").getOrNull(1)?.takeIf { it.isNotBlank() } ?: return false
+
+        val kUrl = if (kPath.startsWith("http")) kPath else "$origin$kPath"
+        val kJs = app.get(kUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to embedUrl)).text
+
+        val count = 1
+        val tail = "|$count|$apiPath|"
+        val (vSig, k1Hex, k2Hex) = evalEmbedoPass(kJs, word, tail) ?: return false
+        val xPass = "$token~$count~$vSig"
+        val keyBytes = hexToBytes(k1Hex + k2Hex)
+
+        val sourceResp = app.get(
+            "$origin$apiPath",
+            headers = apiHeaders + ("X-Pass" to xPass)
+        ).okhttpResponse
+
+        val rawBytes = sourceResp.body.bytes()
+        val jsonText = if (sourceResp.header("X-Enc") == "1") {
+            chacha20(keyBytes, rawBytes).decodeToString()
+        } else {
+            rawBytes.decodeToString()
+        }
+
+        val sourceJson = runCatching { JSONObject(jsonText) }.getOrNull() ?: return false
+        val serverName = sourceJson.optString("name").ifBlank { "Nova" }
+        val maxHeight = sourceJson.optInt("maxHeight", 0).takeIf { it > 0 } ?: Qualities.Unknown.value
+
+        val streamUrls = linkedSetOf<String>()
+        sourceJson.optString("stream").takeIf { it.isNotBlank() }?.let { streamUrls.add(it) }
+        val paths = sourceJson.optJSONArray("paths")
+        if (paths != null) {
+            for (i in 0 until paths.length()) {
+                paths.optJSONObject(i)?.optString("url")?.takeIf { it.isNotBlank() }?.let {
+                    streamUrls.add(it)
+                }
+            }
+        }
+        sourceJson.optString("fallback").takeIf { it.isNotBlank() }?.let { streamUrls.add(it) }
+        if (streamUrls.isEmpty()) return false
+
+        for ((index, streamUrl) in streamUrls.withIndex()) {
+            val linkType = if (streamUrl.contains(".m3u8", ignoreCase = true)) {
+                ExtractorLinkType.M3U8
+            } else {
+                ExtractorLinkType.VIDEO
+            }
+            val label = if (index == 0) "$name ($serverName)" else "$name ($serverName #${index + 1})"
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = label,
+                    url = streamUrl,
+                    type = linkType
+                ) {
+                    this.referer = "$origin/"
+                    this.quality = maxHeight
+                }
+            )
+        }
+
+        val subtitles = sourceJson.optJSONArray("subtitles")
+        if (subtitles != null) {
+            for (i in 0 until subtitles.length()) {
+                val sub = subtitles.optJSONObject(i) ?: continue
+                val subPath = sub.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val subUrl = if (subPath.startsWith("http")) subPath else "$origin$subPath"
+                val subLabel = sub.optString("label").ifBlank {
+                    sub.optString("lang").ifBlank { "Subtitle" }
+                }
+                subtitleCallback.invoke(newSubtitleFile(subLabel, subUrl))
+            }
+        }
+        return true
+    }
+
+    private fun evalEmbedoPass(kJs: String, word: String, tail: String): Triple<String, String, String>? {
+        val rhino = Context.enter()
+        return try {
+            rhino.optimizationLevel = -1
+            val scope = rhino.initStandardObjects()
+            val script = """
+                var self = {};
+                if (typeof Math.imul !== 'function') {
+                    Math.imul = function(a, b) {
+                        var aHi = (a >>> 16) & 0xffff;
+                        var aLo = a & 0xffff;
+                        var bHi = (b >>> 16) & 0xffff;
+                        var bLo = b & 0xffff;
+                        return ((aLo * bLo) + (((aHi * bLo + aLo * bHi) << 16) >>> 0) | 0);
+                    };
+                }
+                $kJs
+                function __pkEval(s) { return self.__pk.f(s); }
+            """.trimIndent()
+            rhino.evaluateString(scope, script, "k.js", 1, null)
+            val fn = scope.get("__pkEval", scope) as? Function ?: return null
+            val v = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|v$tail")))
+            val k1 = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|k1$tail")))
+            val k2 = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|k2$tail")))
+            Triple(v, k1, k2)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            Context.exit()
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val len = hex.length / 2
+        val out = ByteArray(len)
+        for (i in 0 until len) {
+            out[i] = hex.substring(2 * i, 2 * i + 2).toInt(16).toByte()
+        }
+        return out
+    }
+
+    private fun chacha20(key: ByteArray, data: ByteArray): ByteArray {
+        val k = IntArray(8) { i ->
+            (key[4 * i].toInt() and 0xff) or
+                ((key[4 * i + 1].toInt() and 0xff) shl 8) or
+                ((key[4 * i + 2].toInt() and 0xff) shl 16) or
+                ((key[4 * i + 3].toInt() and 0xff) shl 24)
+        }
+        val out = ByteArray(data.size)
+        val st = IntArray(16)
+        val x = IntArray(16)
+
+        fun qr(a: Int, b: Int, c: Int, d: Int) {
+            x[a] += x[b]; x[d] = x[d] xor x[a]; x[d] = (x[d] shl 16) or (x[d] ushr 16)
+            x[c] += x[d]; x[b] = x[b] xor x[c]; x[b] = (x[b] shl 12) or (x[b] ushr 20)
+            x[a] += x[b]; x[d] = x[d] xor x[a]; x[d] = (x[d] shl 8) or (x[d] ushr 24)
+            x[c] += x[d]; x[b] = x[b] xor x[c]; x[b] = (x[b] shl 7) or (x[b] ushr 25)
+        }
+
+        var off = 0
+        var block = 0
+        while (off < data.size) {
+            st[0] = 0x61707865
+            st[1] = 0x3320646e
+            st[2] = 0x79622d32
+            st[3] = 0x6b206574
+            for (i in 0 until 8) st[4 + i] = k[i]
+            st[12] = block
+            st[13] = 0
+            st[14] = 0
+            st[15] = 0
+            System.arraycopy(st, 0, x, 0, 16)
+            repeat(10) {
+                qr(0, 4, 8, 12); qr(1, 5, 9, 13); qr(2, 6, 10, 14); qr(3, 7, 11, 15)
+                qr(0, 5, 10, 15); qr(1, 6, 11, 12); qr(2, 7, 8, 13); qr(3, 4, 9, 14)
+            }
+            for (i in 0 until 16) {
+                val v = x[i] + st[i]
+                for (b in 0 until 4) {
+                    val idx = off + 4 * i + b
+                    if (idx >= data.size) break
+                    out[idx] = (data[idx].toInt() xor ((v ushr (8 * b)) and 0xff)).toByte()
+                }
+            }
+            off += 64
+            block++
+        }
+        return out
     }
 
     private fun JSONObject.toSearchResponse(mediaType: String): SearchResponse? {

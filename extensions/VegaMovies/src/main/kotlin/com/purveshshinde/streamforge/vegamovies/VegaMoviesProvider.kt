@@ -8,7 +8,6 @@ import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.fixUrlNull
@@ -20,6 +19,10 @@ import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
@@ -50,6 +53,7 @@ class VegaMoviesProvider : MainAPI() {
         private val SERIES_TITLE_REGEX = Regex("""\b(?:Season\s*\d+|S\d{1,2}|Web[\s-]*Series|E\d{2}|EP\d{2})\b""", RegexOption.IGNORE_CASE)
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
         private val SHRINKME_URL_REGEX = Regex("""[?&]url=([^&]+)""")
+        private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -61,8 +65,12 @@ class VegaMoviesProvider : MainAPI() {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
         val url = if (page <= 1) base else "${base}page/$page/"
         val doc = app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
+        doc.select("aside, .sidebar, .widget, footer").remove()
         val isNsfw = request.data.contains("18")
-        val items = doc.select("article.short").mapNotNull { it.toSearchResponse(isNsfw) }
+        var items = doc.select("article.short").mapNotNull { it.toSearchResponse(isNsfw) }
+        if (request.data.isEmpty()) {
+            items = items.filterNot { EXCLUDED_CAROUSEL_REGEX.containsMatchIn(it.name) }
+        }
         val hasNext = doc.selectFirst("a[href*=page/${page + 1}]") != null
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
@@ -89,7 +97,8 @@ class VegaMoviesProvider : MainAPI() {
         // Step 3: IMDb typo & alternate-title auto-correct
         val canonicalTitle = fetchImdbCanonicalTitle(cleanQuery)
         if (!canonicalTitle.isNullOrBlank() && !canonicalTitle.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(canonicalTitle).takeIf { it.isNotEmpty() }?.let { return it }
+            val step3 = searchSite(canonicalTitle)
+            if (step3.isNotEmpty()) return rankByTokenOverlap(step3, canonicalTitle)
         }
 
         // Step 4: Keyword safety net (longest word >= 4 chars)
@@ -100,7 +109,8 @@ class VegaMoviesProvider : MainAPI() {
             .filter { it.length >= 4 }
             .maxByOrNull { it.length }
         if (!longestWord.isNullOrBlank() && !longestWord.equals(cleanQuery, ignoreCase = true)) {
-            searchSite(longestWord).takeIf { it.isNotEmpty() }?.let { return it }
+            val step4 = searchSite(longestWord)
+            if (step4.isNotEmpty()) return rankByTokenOverlap(step4, sourceForKeyword)
         }
 
         return emptyList()
@@ -108,11 +118,21 @@ class VegaMoviesProvider : MainAPI() {
 
     private suspend fun searchSite(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "$mainUrl/index.php?do=search&subaction=search&story=$encoded"
+        val getUrl = "$mainUrl/index.php?do=search&subaction=search&story=$encoded"
         val doc = runCatching {
-            app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
+            app.get(getUrl, headers = baseHeaders(), interceptor = cfKiller).document
+        }.getOrNull() ?: runCatching {
+            app.post(
+                "$mainUrl/index.php?do=search",
+                data = mapOf("do" to "search", "subaction" to "search", "story" to query),
+                headers = baseHeaders(),
+                interceptor = cfKiller
+            ).document
         }.getOrNull() ?: return emptyList()
-        return doc.select("article.short").mapNotNull { it.toSearchResponse(false) }
+
+        doc.select("aside, .sidebar, .widget, footer").remove()
+        val container = doc.selectFirst("main, #content, .search-results, .movies-list, #dle-content") ?: doc
+        return container.select("article.short").mapNotNull { it.toSearchResponse(false) }
     }
 
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
@@ -122,12 +142,26 @@ class VegaMoviesProvider : MainAPI() {
                 "https://v3.sg.media-imdb.com/suggestion/x/$encoded.json",
                 headers = mapOf("User-Agent" to USER_AGENT)
             ).text
-            JSONObject(text).optJSONArray("d")
-                ?.optJSONObject(0)
-                ?.optString("l")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val arr = JSONObject(text).optJSONArray("d") ?: return null
+            val allowed = setOf("movie", "tvSeries", "tvMiniSeries")
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qid = item.optString("qid")
+                if (qid.isNotEmpty() && qid !in allowed) continue
+                val title = item.optString("l").trim()
+                if (title.isNotEmpty()) return title
+            }
+            null
         }.getOrNull()
+    }
+
+    private fun rankByTokenOverlap(results: List<SearchResponse>, target: String): List<SearchResponse> {
+        val tokens = target.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+        if (tokens.isEmpty()) return results
+        return results.sortedByDescending { item ->
+            val words = item.name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+            tokens.intersect(words).size
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -141,6 +175,19 @@ class VegaMoviesProvider : MainAPI() {
         )
         val plot = doc.selectFirst(".post-content p, .story-text p")?.text()?.trim()
         val year = YEAR_REGEX.find(title)?.groupValues?.get(1)?.toIntOrNull()
+
+        val recommendations = doc.select(".related-post li a[href]")
+            .mapNotNull { a ->
+                val rHref = fixUrl(a.attr("href"))
+                val rTitle = a.text().trim().ifEmpty { return@mapNotNull null }
+                val isTv = SERIES_TITLE_REGEX.containsMatchIn(rTitle)
+                if (isTv) {
+                    newTvSeriesSearchResponse(rTitle, rHref, TvType.TvSeries) { this.posterUrl = poster }
+                } else {
+                    newMovieSearchResponse(rTitle, rHref, TvType.Movie) { this.posterUrl = poster }
+                }
+            }
+            .distinctBy { it.url }
 
         val linkArr = JSONArray()
         doc.select("a[href]").forEach { a ->
@@ -166,6 +213,7 @@ class VegaMoviesProvider : MainAPI() {
             this.posterUrl = poster
             this.plot = plot
             this.year = year
+            this.recommendations = recommendations
         }
     }
 
@@ -182,20 +230,32 @@ class VegaMoviesProvider : MainAPI() {
             linksArr.optString(i).takeIf { it.isNotBlank() }
         }.distinct()
 
-        val resolvedHosts = rawLinks.amap { rawUrl ->
-            runCatching {
-                if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
-                    resolveNeodrive(rawUrl, watchUrl)
-                } else {
-                    listOf(unwrapShrinkme(rawUrl))
+        val resolvedHosts = coroutineScope {
+            rawLinks.map { rawUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
+                                resolveNeodrive(rawUrl, watchUrl)
+                            } else {
+                                listOf(unwrapShrinkme(rawUrl))
+                            }
+                        }.getOrDefault(emptyList())
+                    } ?: emptyList()
                 }
-            }.getOrDefault(emptyList())
+            }.awaitAll()
         }.flatten().distinct()
 
-        val results = resolvedHosts.amap { hostUrl ->
-            runCatching {
-                loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
-            }.getOrDefault(false)
+        val results = coroutineScope {
+            resolvedHosts.map { hostUrl ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }.awaitAll()
         }
         return results.any { it }
     }
