@@ -80,6 +80,48 @@
         "fileHash": "sha256-b85ff38453243fcf0d2b49e173a8a794a95148ec06838f4c4210c261e9a12c59"
     },
     {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MoviesDrive.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "MoviesDrive",
+        "internalName": "MoviesDrive",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream and download movies and web series from MoviesDrive",
+        "fileSize": 24639,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "NSFW"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-7fcd63280607049e1b151f304c1616725115128c04d07d145e231c375acb653b"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MoviesMod.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "MoviesMod",
+        "internalName": "MoviesMod",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream and download movies and web series from MoviesMod",
+        "fileSize": 24682,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "NSFW"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-5e75c2fdea4db54359edfa05a19a3634d729ab7d584d1bb72f915c66fd2f988c"
+    },
+    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
         "status": 1,
         "version": 1,
@@ -138,5 +180,26 @@
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Streamex/streamex_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-2f7513366a730f2f3a35c35d69a95913b8b4a14b4efa51f1b34851ef511a1940"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/VegaMovies.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "VegaMovies",
+        "internalName": "VegaMovies",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream and download movies and web series from VegaMovies",
+        "fileSize": 19884,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "NSFW"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-2035497661ce547edb4f02a2869eb85511303e3bdbeca9ec9971a9f1a51960e3"
     }
 ]
