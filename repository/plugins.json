@@ -28,7 +28,7 @@
             "PurveshShinde"
         ],
         "description": "Stream movies and TV shows from Streamex",
-        "fileSize": 20856,
+        "fileSize": 31760,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -37,6 +37,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Streamex/streamex_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-74bc2083d147f2ec2828123f7fb8211b489fda8cabdbfa130df7a0ca3097efbc"
+        "fileHash": "sha256-7f702290a7a204ed4a6661a74ec656e53c45a67b21705cd6efc19088411528bc"
     }
 ]

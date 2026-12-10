@@ -21,13 +21,20 @@ import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
+import org.mozilla.javascript.Context
+import org.mozilla.javascript.Function
+import java.net.URI
 import java.net.URLEncoder
 
 class StreamexProvider : MainAPI() {
@@ -47,7 +54,10 @@ class StreamexProvider : MainAPI() {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+        private const val EMBEDO_ORIGIN = "https://embedo.cc"
+
         private val CONFIG_REGEX = Regex("""var\s+C\s*=\s*(\{[^\n]*?\})\s*,\s*P\s*=""")
+        private val EMBEDO_CFG_REGEX = Regex("""(\{"api"\s*:\s*"[^"]+"[^<]*\})""")
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -175,10 +185,12 @@ class StreamexProvider : MainAPI() {
 
         val sources: JSONArray = if (payload.optString("type") == "tv") {
             val epUrl = payload.optString("epUrl").takeIf { it.isNotBlank() } ?: return false
-            val epResp = app.get(
-                epUrl,
-                headers = baseHeaders(watchUrl) + ("X-Requested-With" to "XMLHttpRequest")
-            ).text
+            val epResp = runCatching {
+                app.get(
+                    epUrl,
+                    headers = baseHeaders(watchUrl) + ("X-Requested-With" to "XMLHttpRequest")
+                ).text
+            }.getOrNull() ?: return false
             runCatching { JSONObject(epResp).optJSONArray("playerSources") }.getOrNull() ?: JSONArray()
         } else {
             payload.optJSONArray("sources") ?: JSONArray()
@@ -189,14 +201,20 @@ class StreamexProvider : MainAPI() {
         }
 
         val embedUrls = streamPaths.amap { rawPath ->
-            resolveEmbedUrls(rawPath, watchUrl)
+            runCatching { resolveEmbedUrls(rawPath, watchUrl) }.getOrDefault(emptyList())
         }.flatten().distinct()
 
-        embedUrls.amap { embedUrl ->
-            loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+        val results = embedUrls.amap { embedUrl ->
+            runCatching {
+                if (embedUrl.contains("embedo.cc", ignoreCase = true)) {
+                    extractEmbedo(embedUrl, subtitleCallback, callback)
+                } else {
+                    loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+                }
+            }.getOrDefault(false)
         }
 
-        return embedUrls.isNotEmpty()
+        return results.any { it }
     }
 
     private suspend fun resolveEmbedUrls(rawPath: String, watchUrl: String): List<String> {
@@ -223,6 +241,195 @@ class StreamexProvider : MainAPI() {
             }
             else -> emptyList()
         }
+    }
+
+    private suspend fun extractEmbedo(
+        embedUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val embedHeaders = baseHeaders("$mainUrl/")
+        val embedHtml = app.get(embedUrl, headers = embedHeaders).text
+        val cfgMatch = EMBEDO_CFG_REGEX.find(embedHtml) ?: return false
+        val cfgJson = runCatching { JSONObject(cfgMatch.groupValues[1]) }.getOrNull() ?: return false
+        val apiPath = cfgJson.optString("api").takeIf { it.isNotBlank() } ?: return false
+
+        val origin = runCatching {
+            val uri = URI(embedUrl)
+            "${uri.scheme}://${uri.authority}"
+        }.getOrDefault(EMBEDO_ORIGIN)
+
+        val apiHeaders = baseHeaders(embedUrl) + ("Origin" to origin)
+        val helloText = app.get("$origin/api/hello", headers = apiHeaders).text
+        val helloJson = runCatching { JSONObject(helloText) }.getOrNull() ?: return false
+        val token = helloJson.optString("c").takeIf { it.isNotBlank() } ?: return false
+        val kPath = helloJson.optString("k").takeIf { it.isNotBlank() } ?: return false
+        val word = token.split(".").getOrNull(1)?.takeIf { it.isNotBlank() } ?: return false
+
+        val kUrl = if (kPath.startsWith("http")) kPath else "$origin$kPath"
+        val kJs = app.get(kUrl, headers = baseHeaders(embedUrl)).text
+
+        val count = 1
+        val tail = "|$count|$apiPath|"
+        val (vSig, k1Hex, k2Hex) = evalEmbedoPass(kJs, word, tail) ?: return false
+        val xPass = "$token~$count~$vSig"
+        val keyBytes = hexToBytes(k1Hex + k2Hex)
+
+        val sourceResp = app.get(
+            "$origin$apiPath",
+            headers = apiHeaders + ("X-Pass" to xPass)
+        ).okhttpResponse
+
+        val rawBytes = sourceResp.body.bytes()
+        val isEncrypted = sourceResp.header("X-Enc") == "1"
+        val jsonText = if (isEncrypted) {
+            chacha20(keyBytes, rawBytes).decodeToString()
+        } else {
+            rawBytes.decodeToString()
+        }
+
+        val sourceJson = runCatching { JSONObject(jsonText) }.getOrNull() ?: return false
+        val serverName = sourceJson.optString("name").ifBlank { "Nova" }
+        val maxHeight = sourceJson.optInt("maxHeight", 0).takeIf { it > 0 } ?: Qualities.Unknown.value
+
+        val streamUrls = linkedSetOf<String>()
+        sourceJson.optString("stream").takeIf { it.isNotBlank() }?.let { streamUrls.add(it) }
+        val paths = sourceJson.optJSONArray("paths")
+        if (paths != null) {
+            for (i in 0 until paths.length()) {
+                paths.optJSONObject(i)?.optString("url")?.takeIf { it.isNotBlank() }?.let {
+                    streamUrls.add(it)
+                }
+            }
+        }
+        sourceJson.optString("fallback").takeIf { it.isNotBlank() }?.let { streamUrls.add(it) }
+
+        if (streamUrls.isEmpty()) return false
+
+        for ((index, streamUrl) in streamUrls.withIndex()) {
+            val linkType = if (streamUrl.contains(".m3u8", ignoreCase = true)) {
+                ExtractorLinkType.M3U8
+            } else {
+                ExtractorLinkType.VIDEO
+            }
+            val label = if (index == 0) "Streamex Nova ($serverName)" else "Streamex Nova ($serverName #${index + 1})"
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = label,
+                    url = streamUrl,
+                    type = linkType
+                ) {
+                    this.referer = "$origin/"
+                    this.quality = maxHeight
+                }
+            )
+        }
+
+        val subtitles = sourceJson.optJSONArray("subtitles")
+        if (subtitles != null) {
+            for (i in 0 until subtitles.length()) {
+                val sub = subtitles.optJSONObject(i) ?: continue
+                val subPath = sub.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val subUrl = if (subPath.startsWith("http")) subPath else "$origin$subPath"
+                val subLabel = sub.optString("label").ifBlank {
+                    sub.optString("lang").ifBlank { "Subtitle" }
+                }
+                subtitleCallback.invoke(newSubtitleFile(subLabel, subUrl))
+            }
+        }
+
+        return true
+    }
+
+    private fun evalEmbedoPass(kJs: String, word: String, tail: String): Triple<String, String, String>? {
+        val rhino = Context.enter()
+        return try {
+            rhino.optimizationLevel = -1
+            val scope = rhino.initStandardObjects()
+            val script = """
+                var self = {};
+                if (typeof Math.imul !== 'function') {
+                    Math.imul = function(a, b) {
+                        var aHi = (a >>> 16) & 0xffff;
+                        var aLo = a & 0xffff;
+                        var bHi = (b >>> 16) & 0xffff;
+                        var bLo = b & 0xffff;
+                        return ((aLo * bLo) + (((aHi * bLo + aLo * bHi) << 16) >>> 0) | 0);
+                    };
+                }
+                $kJs
+                function __pkEval(s) { return self.__pk.f(s); }
+            """.trimIndent()
+            rhino.evaluateString(scope, script, "k.js", 1, null)
+            val fn = scope.get("__pkEval", scope) as? Function ?: return null
+            val v = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|v$tail")))
+            val k1 = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|k1$tail")))
+            val k2 = Context.toString(fn.call(rhino, scope, scope, arrayOf("$word|k2$tail")))
+            Triple(v, k1, k2)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            Context.exit()
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val len = hex.length / 2
+        val out = ByteArray(len)
+        for (i in 0 until len) {
+            out[i] = hex.substring(2 * i, 2 * i + 2).toInt(16).toByte()
+        }
+        return out
+    }
+
+    private fun chacha20(key: ByteArray, data: ByteArray): ByteArray {
+        val k = IntArray(8) { i ->
+            (key[4 * i].toInt() and 0xff) or
+                ((key[4 * i + 1].toInt() and 0xff) shl 8) or
+                ((key[4 * i + 2].toInt() and 0xff) shl 16) or
+                ((key[4 * i + 3].toInt() and 0xff) shl 24)
+        }
+        val out = ByteArray(data.size)
+        val st = IntArray(16)
+        val x = IntArray(16)
+
+        fun qr(a: Int, b: Int, c: Int, d: Int) {
+            x[a] += x[b]; x[d] = x[d] xor x[a]; x[d] = (x[d] shl 16) or (x[d] ushr 16)
+            x[c] += x[d]; x[b] = x[b] xor x[c]; x[b] = (x[b] shl 12) or (x[b] ushr 20)
+            x[a] += x[b]; x[d] = x[d] xor x[a]; x[d] = (x[d] shl 8) or (x[d] ushr 24)
+            x[c] += x[d]; x[b] = x[b] xor x[c]; x[b] = (x[b] shl 7) or (x[b] ushr 25)
+        }
+
+        var off = 0
+        var block = 0
+        while (off < data.size) {
+            st[0] = 0x61707865
+            st[1] = 0x3320646e
+            st[2] = 0x79622d32
+            st[3] = 0x6b206574
+            for (i in 0 until 8) st[4 + i] = k[i]
+            st[12] = block
+            st[13] = 0
+            st[14] = 0
+            st[15] = 0
+            System.arraycopy(st, 0, x, 0, 16)
+            repeat(10) {
+                qr(0, 4, 8, 12); qr(1, 5, 9, 13); qr(2, 6, 10, 14); qr(3, 7, 11, 15)
+                qr(0, 5, 10, 15); qr(1, 6, 11, 12); qr(2, 7, 8, 13); qr(3, 4, 9, 14)
+            }
+            for (i in 0 until 16) {
+                val v = x[i] + st[i]
+                for (b in 0 until 4) {
+                    val idx = off + 4 * i + b
+                    if (idx >= data.size) break
+                    out[idx] = (data[idx].toInt() xor ((v ushr (8 * b)) and 0xff)).toByte()
+                }
+            }
+            off += 64
+            block++
+        }
+        return out
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
