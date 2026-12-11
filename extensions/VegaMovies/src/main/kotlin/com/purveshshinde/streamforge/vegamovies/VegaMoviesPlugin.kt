@@ -8,5 +8,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class VegaMoviesPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(VegaMoviesProvider())
+        this.openSettings = { ctx: Context ->
+            VegaMoviesSettings.show(ctx)
+        }
     }
 }

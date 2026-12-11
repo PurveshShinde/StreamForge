@@ -85,10 +85,11 @@ class VegaMoviesProvider : MainAPI() {
         private val EP_NUM_REGEX = Regex("""\bE(?:P)?\s*(\d{1,3})\b|Episode\s*(\d{1,3})""", RegexOption.IGNORE_CASE)
     }
 
-    private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
-        "User-Agent" to USER_AGENT,
-        "Referer" to referer
-    )
+    private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = buildMap {
+        put("User-Agent", USER_AGENT)
+        put("Referer", referer)
+        VegaMoviesSettings.getSavedCookie()?.let { put("Cookie", it) }
+    }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
@@ -336,7 +337,13 @@ class VegaMoviesProvider : MainAPI() {
         }.flatten().distinctBy { it.first }
 
         val results = coroutineScope {
-            resolvedHosts.map { (hostUrl, qLabel) ->
+            resolvedHosts.sortedBy { (u, _) ->
+                when {
+                    u.contains("vcloud.", true) -> 0
+                    u.contains("hubcloud.", true) || u.contains("gdflix.", true) -> 1
+                    else -> 2
+                }
+            }.map { (hostUrl, qLabel) ->
                 async {
                     withTimeoutOrNull(4_500L) {
                         runCatching {
@@ -413,24 +420,66 @@ class VegaMoviesProvider : MainAPI() {
     ): Boolean {
         val html = app.get(url, headers = baseHeaders("https://link.neodrive.pro/")).text
         val encoded = VCLOUD_ATOB_REGEX.find(html)?.groupValues?.get(1)
-        if (encoded != null) {
+        val targetUrl = if (encoded != null) {
             val step1 = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
-            val resolved = String(Base64.decode(step1, Base64.DEFAULT), Charsets.UTF_8)
-            if (resolved.startsWith("http")) {
-                if (resolved.contains(".mp4", true) || resolved.contains(".mkv", true) || resolved.contains(".m3u8", true)) {
-                    val t = if (resolved.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            String(Base64.decode(step1, Base64.DEFAULT), Charsets.UTF_8)
+        } else {
+            url
+        }
+        if (!targetUrl.startsWith("http")) return false
+
+        val q = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
+        val qTag = if (qLabel.isNotBlank()) " [$qLabel]" else ""
+
+        if (targetUrl.contains(".mp4", true) || targetUrl.contains(".mkv", true) || targetUrl.contains(".m3u8", true)) {
+            val t = if (targetUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            callback.invoke(
+                newExtractorLink("VCloud", "VCloud$qTag", targetUrl, t) {
+                    this.referer = url
+                    this.quality = q
+                }
+            )
+            return true
+        }
+
+        val tokenDoc = app.get(targetUrl, headers = baseHeaders(url)).document
+        var emitted = false
+
+        tokenDoc.select("a[href^=http]").forEach { a ->
+            val href = a.attr("href").trim()
+            val lower = href.lowercase()
+            when {
+                lower.contains(".r2.dev/") || lower.contains(".workers.dev/") -> {
                     callback.invoke(
-                        newExtractorLink("VCloud", if (qLabel.isNotBlank()) "VCloud [$qLabel]" else "VCloud", resolved, t) {
-                            this.referer = url
-                            this.quality = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
+                        newExtractorLink("VCloud", "VCloud R2$qTag", href, ExtractorLinkType.VIDEO) {
+                            this.referer = ""
+                            this.quality = q
                         }
                     )
-                    return true
+                    emitted = true
                 }
-                if (loadExtractor(resolved, url, subtitleCallback, callback)) return true
+                lower.contains("pixeldrain.") -> {
+                    val pdId = Regex("""/u/([A-Za-z0-9]+)""").find(href)?.groupValues?.get(1)
+                    if (pdId != null) {
+                        val directPd = "https://pixeldrain.dev/api/file/$pdId?download"
+                        callback.invoke(
+                            newExtractorLink("Pixeldrain", "Pixeldrain$qTag", directPd, ExtractorLinkType.VIDEO) {
+                                this.referer = ""
+                                this.quality = q
+                            }
+                        )
+                        emitted = true
+                    }
+                }
+                lower.contains("hubcloud.") || lower.contains("gdflix.") -> {
+                    if (loadExtractor(href, targetUrl, subtitleCallback, callback)) {
+                        emitted = true
+                    }
+                }
             }
         }
-        return loadExtractor(url, "$mainUrl/", subtitleCallback, callback)
+
+        return emitted || loadExtractor(targetUrl, "$mainUrl/", subtitleCallback, callback)
     }
 
     private suspend fun extractVegadrive(

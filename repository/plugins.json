@@ -157,7 +157,7 @@
             "PurveshShinde"
         ],
         "description": "Stream and download movies and web series from VegaMovies",
-        "fileSize": 39610,
+        "fileSize": 51867,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -167,6 +167,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/VegaMovies/vegamovies_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-a0223e7718f42b705b033eaf9e34fd22fbf98f5608a165a615aec30b341b4eac"
+        "fileHash": "sha256-87e8a93e8a6b90b90ad193b9e288655271012b3e6e5be044ef4cb17c7dcec4d9"
     }
 ]
