@@ -29,18 +29,20 @@
         "authors": [
             "PurveshShinde"
         ],
-        "description": "Stream movies, TV series, and anime from CineStream, CineSimkl, and CineTmdb",
-        "fileSize": 50229,
+        "description": "One stop solution for Movies, Series, Anime, AsianDrama and Torrents",
+        "fileSize": 657435,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
             "Movie",
             "TvSeries",
-            "Anime"
+            "AsianDrama",
+            "Anime",
+            "Torrent"
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/CineStream/cinestream_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-66fa392affd927089b2c56ab32da17e046821abfe9cfc4e8fc76d22e156e320a"
+        "fileHash": "sha256-5cd934edfeeac2588089f36c6e1ae789732775200f42c5ffda47361f69af680a"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
