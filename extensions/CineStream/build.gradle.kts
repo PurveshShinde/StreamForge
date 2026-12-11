@@ -1,5 +1,9 @@
 @file:Suppress("UnstableApiUsage")
 
+dependencies {
+    compileOnly("com.google.android.material:material:1.4.0")
+}
+
 version = 1
 
 android {

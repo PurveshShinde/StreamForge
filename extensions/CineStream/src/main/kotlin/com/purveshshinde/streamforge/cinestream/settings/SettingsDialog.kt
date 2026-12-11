@@ -7,10 +7,17 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.purveshshinde.streamforge.cinestream.settings.SettingsTheme.dp
 
 /**
@@ -21,6 +28,35 @@ import com.purveshshinde.streamforge.cinestream.settings.SettingsTheme.dp
 internal object SettingsDialog {
 
     fun show(context: Context, onSave: () -> Unit) {
+        val fm = (context as? AppCompatActivity)?.supportFragmentManager
+        if (fm != null && !fm.isStateSaved) {
+            CineStreamSettingsBottomSheet(onSave).show(fm, "CineStreamSettings")
+            return
+        }
+        val sheet = BottomSheetDialog(context)
+        val contentView = buildSheetContent(context, onSave) { sheet.dismiss() }
+        sheet.setContentView(contentView)
+        sheet.behavior.apply {
+            state = BottomSheetBehavior.STATE_EXPANDED
+            skipCollapsed = true
+            isDraggable = true
+        }
+        sheet.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)?.let { bs ->
+            bs.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(SettingsTheme.BG_DARK)
+                val r = 20f.dp(context)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+        }
+        sheet.show()
+    }
+
+    internal fun buildSheetContent(
+        context: Context,
+        onSave: () -> Unit,
+        onDismiss: () -> Unit
+    ): View {
         val theme          = SettingsTheme
         var requireRestart = false
         val pending        = mutableMapOf<String, Any?>()
@@ -79,40 +115,87 @@ internal object SettingsDialog {
         // Stremio addons card
         layout.addView(buildStremioAddonsCard(context) { commit -> commitAddons = commit })
 
-        scroll.addView(layout)
+        // Bottom action bar (Cancel / Save)
+        layout.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(16.dp(context), 12.dp(context), 16.dp(context), 8.dp(context))
 
-        val dialog = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog)
-            .setView(scroll)
-            .setPositiveButton("Save") { _, _ ->
-                pending.forEach { (key, value) ->
-                    when {
-                                    key == Settings.SHOWBOX_TOKEN_KEY && value == null   -> Settings.clearShowboxToken()
-                        key == Settings.SHOWBOX_TOKEN_KEY && value is String -> Settings.saveShowboxToken(value)
-                        key == Settings.WYZIE_SUBS_KEY    && value == null   -> Settings.clearWyzieSubsKey()
-                        key == Settings.WYZIE_SUBS_KEY    && value is String -> Settings.saveWyzieSubsKey(value)
-                        key == Settings.GRAMCINEMA_TOKEN_KEY && value == null   -> Settings.clearGramCinemaToken()
-                        key == Settings.GRAMCINEMA_TOKEN_KEY && value is String -> Settings.saveGramCinemaToken(value)
-                        value is Boolean                                     -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, value)
-                        value is Int                                         -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, value)
-                        value == null                                        -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, null as String?)
+            addView(TextView(context).apply {
+                text = "Cancel"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.TEXT_SECONDARY)
+                setPadding(18.dp(context), 10.dp(context), 18.dp(context), 10.dp(context))
+                background = theme.roundRect(Color.parseColor("#141414"), 99f, theme.BORDER_SUBTLE)
+                isClickable = true; isFocusable = true
+                setOnClickListener { onDismiss() }
+            })
+
+            addView(SettingsWidgets.hSpacer(context, 10))
+
+            addView(TextView(context).apply {
+                text = "Save"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.BLACK)
+                setPadding(22.dp(context), 10.dp(context), 22.dp(context), 10.dp(context))
+                background = theme.roundRect(Color.WHITE, 99f)
+                isClickable = true; isFocusable = true
+                setOnClickListener {
+                    pending.forEach { (key, value) ->
+                        when {
+                            key == Settings.SHOWBOX_TOKEN_KEY && value == null   -> Settings.clearShowboxToken()
+                            key == Settings.SHOWBOX_TOKEN_KEY && value is String -> Settings.saveShowboxToken(value)
+                            key == Settings.WYZIE_SUBS_KEY    && value == null   -> Settings.clearWyzieSubsKey()
+                            key == Settings.WYZIE_SUBS_KEY    && value is String -> Settings.saveWyzieSubsKey(value)
+                            key == Settings.GRAMCINEMA_TOKEN_KEY && value == null   -> Settings.clearGramCinemaToken()
+                            key == Settings.GRAMCINEMA_TOKEN_KEY && value is String -> Settings.saveGramCinemaToken(value)
+                            value is Boolean                                     -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, value)
+                            value is Int                                         -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, value)
+                            value == null                                        -> com.lagradost.cloudstream3.CloudStreamApp.setKey(key, null as String?)
+                        }
                     }
+                    commitAddons(); commitOrder()
+                    onDismiss()
+                    if (requireRestart) showRestartWarning(context, onSave) else onSave()
                 }
-                commitAddons(); commitOrder()
-                if (requireRestart) showRestartWarning(context, onSave) else onSave()
-            }
-            .setNegativeButton("Cancel", null)
-            .create()
+            })
+        })
 
-        dialog.window?.setBackgroundDrawable(theme.roundRect(theme.BG_DARK, 20f.dp(context)))
-        dialog.show()
-        dialog.window?.setLayout(
-            (context.resources.displayMetrics.widthPixels * 0.95).toInt(),
-            android.view.WindowManager.LayoutParams.WRAP_CONTENT
-        )
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            ?.apply { setTextColor(theme.ACCENT_START); isAllCaps = false }
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-            ?.apply { setTextColor(theme.TEXT_SECONDARY); isAllCaps = false }
+        scroll.addView(layout)
+        return scroll
+    }
+
+    class CineStreamSettingsBottomSheet(
+        private val onSave: () -> Unit = {}
+    ) : BottomSheetDialogFragment() {
+
+        override fun onCreateView(
+            inflater: LayoutInflater,
+            container: ViewGroup?,
+            savedInstanceState: Bundle?
+        ): View = buildSheetContent(requireContext(), onSave) { dismissAllowingStateLoss() }
+
+        override fun onStart() {
+            super.onStart()
+            (dialog as? BottomSheetDialog)?.behavior?.apply {
+                state = BottomSheetBehavior.STATE_EXPANDED
+                skipCollapsed = true
+                isDraggable = true
+            }
+            val ctx = context ?: return
+            (dialog as? BottomSheetDialog)?.findViewById<FrameLayout>(
+                com.google.android.material.R.id.design_bottom_sheet
+            )?.let { bottomSheet ->
+                val r = 20f.dp(ctx)
+                bottomSheet.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(SettingsTheme.BG_DARK)
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                }
+            }
+        }
     }
 
     // =========================================================
@@ -952,24 +1035,27 @@ internal object SettingsDialog {
         val theme = SettingsTheme
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28.dp(context), 32.dp(context), 28.dp(context), 24.dp(context))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#0A0A0A"), theme.BG_DARK))
+            setPadding(24.dp(context), 14.dp(context), 24.dp(context), 16.dp(context))
+            background = theme.colorDrawable(theme.BG_DARK)
 
             addView(View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(48.dp(context), 4.dp(context))
-                    .also { it.bottomMargin = 16.dp(context) }
-                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(theme.ACCENT_START, theme.ACCENT_END)).apply { cornerRadius = 99f }
+                layoutParams = LinearLayout.LayoutParams(40.dp(context), 4.dp(context)).also {
+                    it.gravity = Gravity.CENTER_HORIZONTAL
+                    it.bottomMargin = 16.dp(context)
+                }
+                background = GradientDrawable().apply {
+                    cornerRadius = 99f
+                    setColor(Color.parseColor("#404040"))
+                }
             })
             addView(TextView(context).apply {
-                text = "Plugin Settings"; textSize = 22f
+                text = "Plugin Settings"; textSize = 20f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(theme.TEXT_PRIMARY); letterSpacing = -0.02f
             })
             addView(TextView(context).apply {
                 text = "Configure sources, catalogs & cookies"
-                textSize = 13f; setTextColor(theme.TEXT_SECONDARY); setPadding(0, 6.dp(context), 0, 0)
+                textSize = 12f; setTextColor(theme.TEXT_SECONDARY); setPadding(0, 4.dp(context), 0, 0)
             })
         }
     }

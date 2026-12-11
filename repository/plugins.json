@@ -30,7 +30,7 @@
             "PurveshShinde"
         ],
         "description": "One stop solution for Movies, Series, Anime, AsianDrama and Torrents",
-        "fileSize": 655140,
+        "fileSize": 657361,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -42,7 +42,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/CineStream/cinestream_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-db27acfc36a85bc4868b3e3a456c2912bf5ff7734eb13d50fff40b2e8e10c09a"
+        "fileHash": "sha256-acd584d4377aa119ce027392830a175c5d7fdc1f1f6a7883a3b1b49bbc0c41fc"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
@@ -75,14 +75,14 @@
             "PurveshShinde"
         ],
         "description": "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync.",
-        "fileSize": 163224,
+        "fileSize": 163246,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "tvTypes": [
             "Others"
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-a50debf89710926c0d4a02a2392f85dc0bf7fe5bb9210fc52bb3eb06b1a2bce6"
+        "fileHash": "sha256-a4ee59910537e74318d093e17b1d806f63628db5fe8ffc7d14cb90c8e87c4d3f"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/NetMirror.cs3",

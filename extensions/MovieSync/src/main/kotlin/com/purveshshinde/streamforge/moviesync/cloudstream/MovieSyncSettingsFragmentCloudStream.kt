@@ -58,15 +58,15 @@ class MovieSyncSettingsFragmentCloudStream(
     }
 
     private fun View.applyBlueBackground() {
-        background = getDrawable("outline_blue") ?: coloredFallback(0x143B65F5, 0x997C93FF.toInt())
+        background = getDrawable("outline_blue") ?: coloredFallback(0xFF0A0A0A.toInt(), 0xFF262626.toInt())
     }
 
     private fun View.applyGreenBackground() {
-        background = getDrawable("outline_green") ?: coloredFallback(0x142AC96B, 0x997CFF9D.toInt())
+        background = getDrawable("outline_green") ?: coloredFallback(0xFF0A0A0A.toInt(), 0xFF525252.toInt())
     }
 
     private fun View.applyDangerBackground() {
-        background = getDrawable("outline_danger") ?: coloredFallback(0x14FF6B6B, 0x99FF7F7F.toInt())
+        background = getDrawable("outline_danger") ?: coloredFallback(0xFF111111.toInt(), 0xFF404040.toInt())
     }
 
     /** Rete di sicurezza: se il drawable del plugin non si carica per qualche motivo,
