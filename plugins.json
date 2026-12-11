@@ -2,14 +2,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/10xFlix.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "10xFlix",
         "internalName": "10xFlix",
         "authors": [
             "PurveshShinde"
         ],
         "description": "Stream and download movies from 10xFlix",
-        "fileSize": 27231,
+        "fileSize": 29007,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -18,7 +18,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/10xFlix/10xflix_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-a775f0be126a443b98a896dced2bed9bbce5390e36956e6ec7950a8ff4ef8ddf"
+        "fileHash": "sha256-b1f65369867ae07bfc68c093497ea26f98eb337017fcc0b18a707e0929ae5ac5"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/CineStream.cs3",
@@ -47,14 +47,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "MovieBox",
         "internalName": "MovieBox",
         "authors": [
             "PurveshShinde"
         ],
         "description": "Stream movies and TV shows from MovieBox",
-        "fileSize": 29264,
+        "fileSize": 31331,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -63,7 +63,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieBox/moviebox_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-6fb03f75a8a570fbf8310a63487811ff2334c78b2c9eb0e56260a48c5449ad6f"
+        "fileHash": "sha256-f204803edbf5a74368bfd8c9345d8447970a8207e619e9835df41b7c2a356516"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
@@ -87,14 +87,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/NetMirror.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "NetMirror",
         "internalName": "NetMirror",
         "authors": [
             "PurveshShinde"
         ],
         "description": "Stream movies and web series from NetMirror",
-        "fileSize": 28567,
+        "fileSize": 36687,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -103,19 +103,19 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/NetMirror/netmirror_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-fc48267018ca648198d75ba671833c11f254a5289b352a3f92e35ab172cbe927"
+        "fileHash": "sha256-0fa75300faf628cf1c4dbdde74cea10dde35d394980ae61177cbf23ed74a94cf"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Novafork.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "Novafork",
         "internalName": "Novafork",
         "authors": [
             "PurveshShinde"
         ],
         "description": "Stream movies and TV shows from Novafork",
-        "fileSize": 47150,
+        "fileSize": 54076,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -124,7 +124,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Novafork/novafork_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-16871ae70c83cf3a154abd8078467eaca501c3ccb88e394b686e1b2e8e9c83a9"
+        "fileHash": "sha256-e12aea8f6f4bd2d67e22c48dd83195b954ee98b17fc3c57674c52285f067ed05"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Streamex.cs3",
@@ -150,14 +150,14 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/VegaMovies.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "VegaMovies",
         "internalName": "VegaMovies",
         "authors": [
             "PurveshShinde"
         ],
         "description": "Stream and download movies and web series from VegaMovies",
-        "fileSize": 54767,
+        "fileSize": 63201,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
@@ -167,6 +167,6 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/VegaMovies/vegamovies_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-b70f20caf43aa164b63695922345d2cd80dc11d44a693b67c0dd43ca183e3c71"
+        "fileHash": "sha256-d67a16b0dea84817154b89034df1a7226fd800c827780525b857c82dc2374ed4"
     }
 ]
