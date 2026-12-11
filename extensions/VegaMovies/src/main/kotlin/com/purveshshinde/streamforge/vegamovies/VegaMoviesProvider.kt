@@ -78,11 +78,15 @@ class VegaMoviesProvider : MainAPI() {
         private val SERIES_TITLE_REGEX = Regex("""\b(?:Season\s*\d+|S\d{1,2}|Web[\s-]*Series|E\d{2}|EP\d{2})\b""", RegexOption.IGNORE_CASE)
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
         private val SHRINKME_URL_REGEX = Regex("""[?&]url=([^&]+)""")
+        private val OUT_PHP_REGEX = Regex("""[?&]link=([^&]+)""")
+        private val ONCLICK_URL_REGEX = Regex("""(?:window\.open|location\.href)\s*(?:\(|=)\s*['"]([^'"]+)['"]""")
         private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
         private val FASTDL_LINK_REGEX = Regex("""dl\.php\?link=(https?://[^"'&\s<>]+)""")
         private val VCLOUD_ATOB_REGEX = Regex("""var\s+url\s*=\s*atob\(atob\(['"]([A-Za-z0-9+/=]+)['"]\)\)""")
         private val SEASON_NUM_REGEX = Regex("""Season\s*(\d{1,2})|\bS(\d{1,2})\b""", RegexOption.IGNORE_CASE)
         private val EP_NUM_REGEX = Regex("""\bE(?:P)?\s*(\d{1,3})\b|Episode\s*(\d{1,3})""", RegexOption.IGNORE_CASE)
+        private val QUALITY_REGEX = Regex("""\b(480p|720p|1080p|2160p|4K)\b""", RegexOption.IGNORE_CASE)
+        private val NON_SERVER_EXT_REGEX = Regex("""\.(?:css|js|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = buildMap {
@@ -241,24 +245,7 @@ class VegaMoviesProvider : MainAPI() {
             }.getOrDefault(emptyList())
         } ?: emptyList()
 
-        val linkArr = JSONArray()
-        doc.select("a[href]").forEach { a ->
-            val href = a.attr("href").trim()
-            if (!href.startsWith("http")) return@forEach
-            val lower = href.lowercase()
-            if (lower.contains("neodrive.pro/") || lower.contains("vcloud.") ||
-                lower.contains("fastdl.") || lower.contains("filebee.") ||
-                lower.contains("hubcloud.") || lower.contains("gdflix.") ||
-                lower.contains("vegadrive.")
-            ) {
-                val qLabel = Regex("""\b(480p|720p|1080p|2160p|4K)\b""", RegexOption.IGNORE_CASE)
-                    .find(a.text())?.value?.uppercase() ?: ""
-                linkArr.put(JSONObject().apply {
-                    put("url", href)
-                    put("q", qLabel)
-                })
-            }
-        }
+        val linkArr = discoverPageServers(doc, url)
 
         val data = JSONObject().apply {
             put("watchUrl", url)
@@ -325,7 +312,7 @@ class VegaMoviesProvider : MainAPI() {
                 async {
                     withTimeoutOrNull(5_000L) {
                         runCatching {
-                            if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
+                            if (rawUrl.contains("neodrive.", ignoreCase = true)) {
                                 resolveNeodrive(rawUrl, watchUrl, qLabel)
                             } else {
                                 listOf(unwrapShrinkme(rawUrl) to qLabel)
@@ -373,6 +360,19 @@ class VegaMoviesProvider : MainAPI() {
                                     extractVcloud(hostUrl, qLabel, subtitleCallback, taggedCallback)
                                 hostUrl.contains("vegadrive.", ignoreCase = true) ->
                                     extractVegadrive(hostUrl, subtitleCallback, taggedCallback)
+                                hostUrl.contains(".mp4", ignoreCase = true) ||
+                                    hostUrl.contains(".mkv", ignoreCase = true) ||
+                                    hostUrl.contains(".m3u8", ignoreCase = true) -> {
+                                    val t = if (hostUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                    val q = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
+                                    taggedCallback.invoke(
+                                        newExtractorLink(name, if (qLabel.isNotBlank()) "Direct [$qLabel]" else "Direct", hostUrl, t) {
+                                            this.referer = ""
+                                            this.quality = q
+                                        }
+                                    )
+                                    true
+                                }
                                 else ->
                                     loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, taggedCallback)
                             }
@@ -507,34 +507,102 @@ class VegaMoviesProvider : MainAPI() {
         return res.any { it }
     }
 
+    private fun discoverPageServers(doc: org.jsoup.nodes.Document, pageUrl: String): JSONArray {
+        val contentRoot = (doc.selectFirst("article.full, .entry-content, .post-content, .story-text, main") ?: doc).clone()
+        contentRoot.select("header, nav, footer, aside, .sidebar, .widget, .related-post, .entry-meta, .post-meta, .entry-categories, .breadcrumb, .tags").remove()
+
+        val linkArr = JSONArray()
+        val seen = HashSet<String>()
+
+        contentRoot.select("a[href], a[data-href], a[data-url], a[data-link], button[data-href], button[data-url], button[data-link], button[onclick], a[onclick], iframe[src], iframe[data-src]").forEach { el ->
+            val rawCandidates = buildList {
+                listOf("href", "data-href", "data-url", "data-link", "src", "data-src").forEach { attr ->
+                    el.attr(attr).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                }
+                el.attr("onclick").trim().takeIf { it.isNotEmpty() }?.let { oc ->
+                    ONCLICK_URL_REGEX.find(oc)?.groupValues?.get(1)?.let { add(it) }
+                }
+            }
+
+            for (raw in rawCandidates) {
+                val resolved = normalizeServerUrl(raw, pageUrl) ?: continue
+                if (isNavOrJunkUrl(resolved)) continue
+                val qLabel = QUALITY_REGEX.find(el.text())?.value?.uppercase()
+                    ?: QUALITY_REGEX.find(el.parent()?.text().orEmpty())?.value?.uppercase()
+                    ?: ""
+                val key = "$resolved|$qLabel"
+                if (seen.add(key)) {
+                    linkArr.put(JSONObject().apply {
+                        put("url", resolved)
+                        put("q", qLabel)
+                    })
+                }
+            }
+        }
+        return linkArr
+    }
+
+    private fun normalizeServerUrl(raw: String, baseUrl: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#") ||
+            trimmed.startsWith("javascript:", ignoreCase = true) ||
+            trimmed.startsWith("mailto:", ignoreCase = true)
+        ) {
+            return null
+        }
+        val abs = when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> {
+                val baseHost = runCatching { java.net.URI(baseUrl) }.getOrNull()
+                if (baseHost != null) "${baseHost.scheme}://${baseHost.authority}$trimmed" else fixUrl(trimmed)
+            }
+            else -> fixUrl(trimmed)
+        }
+        val unwrapped = unwrapOutPhp(unwrapShrinkme(abs))
+        return unwrapped.takeIf { it.startsWith("http", ignoreCase = true) }
+    }
+
+    private fun unwrapOutPhp(url: String): String {
+        if (!url.contains("out.php", ignoreCase = true)) return url
+        val m = OUT_PHP_REGEX.find(url) ?: return url
+        return runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8") }.getOrDefault(url)
+    }
+
+    private fun isNavOrJunkUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        if (NON_SERVER_EXT_REGEX.containsMatchIn(lower)) return true
+        return lower.contains("vegamoviee.") || lower.contains("1vegamovie") ||
+            lower.contains("t.me/") || lower.contains("telegram.") ||
+            lower.contains("whatsapp.") || lower.contains("facebook.") ||
+            lower.contains("twitter.") || lower.contains("instagram.") ||
+            lower.contains("youtube.com") || lower.contains("imdb.com") ||
+            lower.contains("themoviedb.org") || lower.contains("googletagmanager") ||
+            lower.contains("bit.ly/") || lower.contains("filebee.")
+    }
+
     private suspend fun resolveNeodrive(neodriveUrl: String, referer: String, fallbackQuality: String): List<Pair<String, String>> {
         val doc = app.get(neodriveUrl, headers = baseHeaders(referer)).document
         val grouped = mutableListOf<Pair<String, String>>()
         doc.select("section.group").forEach { sec ->
             val qText = sec.selectFirst(".quality")?.text()?.trim()?.uppercase() ?: fallbackQuality
-            sec.select("a[href^=http]").forEach { a ->
-                val href = unwrapShrinkme(a.attr("href").trim())
-                val lower = href.lowercase()
-                if (!lower.contains("neodrive.pro") && !lower.contains("t.me/") &&
-                    !lower.contains("telegram.") && !lower.contains("1vegamovie") &&
-                    !lower.contains("vegamoviee.") && !lower.contains("filebee.")
-                ) {
-                    grouped.add(href to qText)
+            sec.select("a[href], a[data-href], a[data-url]").forEach { a ->
+                val raw = a.attr("href").ifBlank { a.attr("data-href").ifBlank { a.attr("data-url") } }
+                val resolved = normalizeServerUrl(raw, neodriveUrl) ?: return@forEach
+                if (!resolved.contains("neodrive.", ignoreCase = true) && !isNavOrJunkUrl(resolved)) {
+                    grouped.add(resolved to qText)
                 }
             }
         }
         if (grouped.isNotEmpty()) return grouped
 
-        return doc.select("a[href^=http]").mapNotNull { a ->
-            val href = unwrapShrinkme(a.attr("href").trim())
-            val lower = href.lowercase()
-            if (lower.contains("neodrive.pro") || lower.contains("t.me/") ||
-                lower.contains("telegram.") || lower.contains("1vegamovie") ||
-                lower.contains("vegamoviee.") || lower.contains("filebee.")
-            ) {
+        return doc.select("a[href], a[data-href], a[data-url], iframe[src]").mapNotNull { el ->
+            val raw = el.attr("href").ifBlank { el.attr("data-href").ifBlank { el.attr("data-url").ifBlank { el.attr("src") } } }
+            val resolved = normalizeServerUrl(raw, neodriveUrl) ?: return@mapNotNull null
+            if (resolved.contains("neodrive.", ignoreCase = true) || isNavOrJunkUrl(resolved)) {
                 null
             } else {
-                href to fallbackQuality
+                resolved to fallbackQuality
             }
         }
     }
