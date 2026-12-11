@@ -20,36 +20,79 @@
         "fileHash": "sha256-7aa3cd2d3e2939857609c645d6e6f9242775a78743fe64143a8e7e6fb0df06ce"
     },
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/1Movies.cs3",
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/4KHDHub.cs3",
         "status": 1,
         "version": 1,
-        "name": "1Movies",
-        "internalName": "1Movies",
+        "name": "4KHDHub",
+        "internalName": "4KHDHub",
         "authors": [
             "PurveshShinde"
         ],
-        "description": "Stream movies and TV shows from 1Movies",
-        "fileSize": 33672,
+        "description": "Stream 4K and HD movies and series from 4KHDHub",
+        "fileSize": 28613,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
-        "language": "en",
+        "language": "hi",
         "tvTypes": [
             "Movie",
-            "TvSeries"
+            "TvSeries",
+            "Anime"
         ],
         "apiVersion": 1,
-        "fileHash": "sha256-4d9c04c6148f6f2870a05b6741ddcf08be33740d787aa9e4d2bdb6217a336a05"
+        "fileHash": "sha256-495d23d09e22b0ed7b66998d482974f30e163320ebf9dfc81ea28906e738c837"
     },
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Cineby.cs3",
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/AniVortex.cs3",
         "status": 1,
         "version": 1,
-        "name": "Cineby",
-        "internalName": "Cineby",
+        "name": "AniVortex",
+        "internalName": "AniVortex",
         "authors": [
             "PurveshShinde"
         ],
-        "description": "Stream movies and TV shows from Cineby",
-        "fileSize": 45035,
+        "description": "Stream anime in Hindi, Tamil, Telugu, and Japanese from AniVortex",
+        "fileSize": 28214,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "hi",
+        "tvTypes": [
+            "Anime",
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-f40de5a3ede8012096a058366e476e60b6abcfe49ee140a42704a0e5970923ce"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/CineStream.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "CineStream",
+        "internalName": "CineStream",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies, TV series, and anime from CineStream, CineSimkl, and CineTmdb",
+        "fileSize": 61401,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-ac7030f2b0480d7bf43159d20a569b2c42a90b6f271a69a74e35cb3f18bfccf0"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Goojara.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Goojara",
+        "internalName": "Goojara",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and TV series from Goojara",
+        "fileSize": 25988,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -57,7 +100,7 @@
             "TvSeries"
         ],
         "apiVersion": 1,
-        "fileHash": "sha256-19f5a053e0593e874bc110412abe56ca2107459ef8e6eb285238424c164a182c"
+        "fileHash": "sha256-f66a468a6ff8fdd9bdb7416b92387701729fa9aa958297bfd92fe7fe0de4052b"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
@@ -80,25 +123,25 @@
         "fileHash": "sha256-0fd94b0d6b0e5c1cd2a936cfc48d2ad9f1522f655cf5a0912536991de5163cd7"
     },
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MoviesMod.cs3",
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Movies4u.cs3",
         "status": 1,
         "version": 1,
-        "name": "MoviesMod",
-        "internalName": "MoviesMod",
+        "name": "Movies4u",
+        "internalName": "Movies4u",
         "authors": [
             "PurveshShinde"
         ],
-        "description": "Stream and download movies and web series from MoviesMod",
-        "fileSize": 30907,
+        "description": "Stream HD movies and web series from Movies4u",
+        "fileSize": 25140,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
             "Movie",
             "TvSeries",
-            "NSFW"
+            "Anime"
         ],
         "apiVersion": 1,
-        "fileHash": "sha256-620f08a6d8e843959202e6ff4c6ac8b25dde2a3a58db489f67e404d2e863a9a7"
+        "fileHash": "sha256-e0154515005e37b80637b583d28b4d065d03af73e9113a1d83af2b8385c6d246"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
@@ -118,6 +161,26 @@
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-f7a82230f503f3ff8bd4d1848488250c0e884de0425c36583b312fb0a8cc6894"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/NetMirror.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "NetMirror",
+        "internalName": "NetMirror",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies and web series from NetMirror",
+        "fileSize": 28567,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-fc48267018ca648198d75ba671833c11f254a5289b352a3f92e35ab172cbe927"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/Novafork.cs3",
@@ -161,6 +224,27 @@
         "fileHash": "sha256-a26d6b13520559fca5d69d859f1148c54392460de3bedf1c0fb1740d69c2bd0c"
     },
     {
+        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/StreamPlay.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "StreamPlay",
+        "internalName": "StreamPlay",
+        "authors": [
+            "PurveshShinde"
+        ],
+        "description": "Stream movies, TV series, and anime from StreamPlay and StreamPlayAnime",
+        "fileSize": 46751,
+        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "apiVersion": 1,
+        "fileHash": "sha256-667adf2b8ac7a64f2fa3c02271ebeb85da8a7723789df606095ef97ab1af525b"
+    },
+    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/VegaMovies.cs3",
         "status": 1,
         "version": 1,
@@ -170,15 +254,15 @@
             "PurveshShinde"
         ],
         "description": "Stream and download movies and web series from VegaMovies",
-        "fileSize": 28156,
+        "fileSize": 30099,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "hi",
         "tvTypes": [
             "Movie",
             "TvSeries",
-            "NSFW"
+            "Anime"
         ],
         "apiVersion": 1,
-        "fileHash": "sha256-3ba8d7fd86a58c06ee4671f405d7406b3a6c413fe17568bf18a9ac0c91430f8b"
+        "fileHash": "sha256-d723c35ade1e4218481684b254adeafd7e75eaa2343e174e31eb28e7ef8bfa98"
     }
 ]
