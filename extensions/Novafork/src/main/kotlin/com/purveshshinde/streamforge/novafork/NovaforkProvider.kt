@@ -63,7 +63,10 @@ class NovaforkProvider : MainAPI() {
         private const val EMBEDO_ORIGIN = "https://embedo.cc"
         private const val WITHOUT_GENRES = "99,10764,10767,10763,10766,10768"
         private val EXCLUDED_GENRE_IDS = setOf(99, 10764, 10767, 10763, 10766, 10768)
+        private const val EMBEDO_CFG_REGEX_STR = ""
+        private const val STREAM_API = "https://tmdb-embed-api.stayawayx.workers.dev"
         private val EMBEDO_CFG_REGEX = Regex("""(\{"api"\s*:\s*"[^"]+"[^<]*\})""")
+        private val LANG_TAG_REGEX = Regex("""\b(Original|English|Hindi|Tamil|Telugu|Malayalam|Kannada|Dual Audio|Multi Audio|Spanish|French|Japanese|Korean)\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun tmdbUrl(path: String, extra: String = ""): String {
@@ -381,6 +384,12 @@ class NovaforkProvider : MainAPI() {
                 } ?: false
             }
 
+            val stayawayxTask = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching { extractStayawayx(tmdbId, isTv, season, episode, subtitleCallback, callback) }.getOrDefault(false)
+                } ?: false
+            }
+
             val embedoTask = async {
                 withTimeoutOrNull(8_000L) {
                     runCatching { extractEmbedo(embedoUrl, subtitleCallback, callback) }.getOrDefault(false)
@@ -397,10 +406,77 @@ class NovaforkProvider : MainAPI() {
                 }
             }
 
-            (listOf(subTask, embedoTask) + hostTasks).awaitAll()
+            (listOf(subTask, stayawayxTask, embedoTask) + hostTasks).awaitAll()
         }
 
         return results.any { it }
+    }
+
+    private fun formatServerLabel(serverName: String, title: String, explicitLang: String = ""): String {
+        val detectedLang = explicitLang.trim().takeIf { it.isNotBlank() }
+            ?: LANG_TAG_REGEX.find(title)?.groupValues?.get(1)?.replaceFirstChar { it.uppercase() }
+            ?: "Original"
+        val cleanTitle = title.ifBlank { serverName }
+        return if (cleanTitle.contains(detectedLang, ignoreCase = true)) {
+            cleanTitle
+        } else {
+            "$cleanTitle [$detectedLang]"
+        }
+    }
+
+    private suspend fun extractStayawayx(
+        tmdbId: String,
+        isTv: Boolean,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val apiUrl = if (isTv) {
+            "$STREAM_API/api/streams/series/$tmdbId?season=$season&episode=$episode"
+        } else {
+            "$STREAM_API/api/streams/movie/$tmdbId"
+        }
+        val text = app.get(
+            apiUrl,
+            headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://playapi.cyou/")
+        ).text
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return false
+        val streams = root.optJSONArray("streams") ?: return false
+        var emitted = false
+        for (i in 0 until streams.length()) {
+            val item = streams.optJSONObject(i) ?: continue
+            val streamUrl = item.optString("url").takeIf { it.startsWith("http") } ?: continue
+            val srvName = item.optString("name").ifBlank { "Novafork" }
+            val rawTitle = item.optString("title").ifBlank { srvName }
+            val lang = item.optString("language").ifBlank { item.optString("lang") }
+            val displayName = formatServerLabel(srvName, rawTitle, lang)
+            val headersObj = item.optJSONObject("headers")
+            val hdrs = buildMap {
+                headersObj?.keys()?.forEach { k -> put(k, headersObj.optString(k)) }
+            }
+            val ref = hdrs["Referer"] ?: hdrs["referer"] ?: "https://playapi.cyou/"
+            val linkType = when {
+                streamUrl.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+                streamUrl.contains(".mp4", ignoreCase = true) || streamUrl.contains(".mkv", ignoreCase = true) -> ExtractorLinkType.VIDEO
+                else -> ExtractorLinkType.M3U8
+            }
+            val q = com.lagradost.cloudstream3.utils.getQualityFromName(rawTitle).takeIf { it > 0 } ?: Qualities.Unknown.value
+            callback.invoke(
+                newExtractorLink(
+                    source = srvName,
+                    name = displayName,
+                    url = streamUrl,
+                    type = linkType
+                ) {
+                    this.referer = ref
+                    this.quality = q
+                    this.headers = hdrs
+                }
+            )
+            emitted = true
+        }
+        return emitted
     }
 
     private suspend fun extractEmbedo(
@@ -447,7 +523,7 @@ class NovaforkProvider : MainAPI() {
         }
 
         val sourceJson = runCatching { JSONObject(jsonText) }.getOrNull() ?: return false
-        val serverName = sourceJson.optString("name").ifBlank { "Nova" }
+        val serverName = formatServerLabel(sourceJson.optString("name").ifBlank { "Nova" }, sourceJson.optString("name").ifBlank { "Nova" })
         val maxHeight = sourceJson.optInt("maxHeight", 0).takeIf { it > 0 } ?: Qualities.Unknown.value
 
         val streamUrls = linkedSetOf<String>()

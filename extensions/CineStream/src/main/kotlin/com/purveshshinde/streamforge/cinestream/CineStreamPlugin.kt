@@ -8,7 +8,6 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class CineStreamPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(CineStreamProvider())
-        registerMainAPI(CineSimklProvider())
         registerMainAPI(CineTmdbProvider())
     }
 }

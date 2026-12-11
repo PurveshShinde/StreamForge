@@ -206,13 +206,8 @@ PROVIDERS = [
     ("MovieBox", check_moviebox),
     ("Novafork", check_tmdb),
     ("CineStream", check_cinestream),
-    ("StreamPlay", check_tmdb),
     ("NetMirror", check_netmirror),
-    ("4KHDHub", check_4khdhub),
-    ("Movies4u", check_movies4u),
     ("VegaMovies", check_vegamovies),
-    ("AniVortex", check_anivortex),
-    ("Goojara", check_goojara),
 ]
 
 

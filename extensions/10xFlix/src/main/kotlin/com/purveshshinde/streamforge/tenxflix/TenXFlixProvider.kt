@@ -1,5 +1,6 @@
 package com.purveshshinde.streamforge.tenxflix
 
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
@@ -12,9 +13,12 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.async
@@ -38,13 +42,18 @@ class TenXFlixProvider : MainAPI() {
         "category/hindi-movies/" to "Bollywood",
         "category/english-movies/" to "Hollywood",
         "category/dual-audio-movies/" to "Dual Audio",
-        "category/hindi-dubbed-movies/" to "Hindi Dubbed"
+        "category/hindi-dubbed-movies/" to "Hindi Dubbed",
+        "category/web-series/" to "Web Series",
+        "category/18-adult/" to "18+ Adult"
     )
 
     companion object {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show|18\+|Adult|Brazzers)\b""", RegexOption.IGNORE_CASE)
+        private val EPISODE_TEXT_REGEX = Regex("""(?:EPiSODE|Episode|Ep)\s*(\d{1,3})""", RegexOption.IGNORE_CASE)
+        private val SEASON_REGEX = Regex("""\bS(\d{1,2})\b|Season\s*(\d{1,2})""", RegexOption.IGNORE_CASE)
+        private val SERIES_TITLE_REGEX = Regex("""\b(?:Season\s*\d+|S\d{1,2}|Web[\s-]*Series|Episodes?|E\d{2})\b""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -164,6 +173,7 @@ class TenXFlixProvider : MainAPI() {
             .mapNotNull { it.toSearchResponse() }
             .distinctBy { it.url }
 
+        val episodeMap = linkedMapOf<Int, MutableList<String>>()
         val linkArr = JSONArray()
         doc.select("a[href]").forEach { a ->
             val href = a.attr("href").trim()
@@ -176,6 +186,14 @@ class TenXFlixProvider : MainAPI() {
             ) {
                 return@forEach
             }
+            val epMatch = EPISODE_TEXT_REGEX.find(text)
+            if (epMatch != null && (lowerHref.contains("mobilejsr.me/view/") || lowerHref.contains("hubcloud") || lowerHref.contains("gdflix"))) {
+                val epNum = epMatch.groupValues[1].toIntOrNull()
+                if (epNum != null && epNum > 0) {
+                    episodeMap.getOrPut(epNum) { mutableListOf() }.add(href)
+                    return@forEach
+                }
+            }
             if (lowerHref.contains("mobilejsr.me/view/") ||
                 lowerText.contains("1080") || lowerText.contains("720") ||
                 lowerText.contains("480") || lowerText.contains("2160") ||
@@ -183,6 +201,29 @@ class TenXFlixProvider : MainAPI() {
                 lowerHref.contains("gofile") || lowerHref.contains("streamtape")
             ) {
                 linkArr.put(href)
+            }
+        }
+
+        if (episodeMap.isNotEmpty()) {
+            val seasonNum = SEASON_REGEX.find(rawTitle)?.let { m ->
+                m.groupValues[1].ifEmpty { m.groupValues[2] }.toIntOrNull()
+            } ?: 1
+            val episodes = episodeMap.entries.sortedBy { it.key }.map { (epNum, urls) ->
+                val epArr = JSONArray().apply { urls.distinct().forEach { put(it) } }
+                val epData = JSONObject().apply {
+                    put("watchUrl", url)
+                    put("links", epArr)
+                }.toString()
+                newEpisode(epData) {
+                    this.season = seasonNum
+                    this.episode = epNum
+                    this.name = "Episode $epNum"
+                }
+            }
+            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.year = year
+                this.recommendations = recommendations
             }
         }
 
@@ -289,8 +330,15 @@ class TenXFlixProvider : MainAPI() {
         val imgUrl = listOf("data-src", "data-lazy-src", "src")
             .firstNotNullOfOrNull { attr -> img?.attr(attr)?.trim()?.takeIf { isRealPoster(it) } }
         val poster = fixUrlNull(imgUrl)
-        return newMovieSearchResponse(title, href, TvType.Movie) {
-            this.posterUrl = poster
+        val isTv = SERIES_TITLE_REGEX.containsMatchIn(rawTitle)
+        return if (isTv) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                this.posterUrl = poster
+            }
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = poster
+            }
         }
     }
 }

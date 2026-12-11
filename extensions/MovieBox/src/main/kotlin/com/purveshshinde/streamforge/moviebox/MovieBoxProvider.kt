@@ -42,7 +42,8 @@ class MovieBoxProvider : MainAPI() {
 
     override val mainPage = mainPageOf(
         "home" to "Home",
-        "trending" to "Trending"
+        "trending" to "Trending",
+        "midnight" to "Midnight"
     )
 
     companion object {
@@ -89,6 +90,21 @@ class MovieBoxProvider : MainAPI() {
                 it.name.contains("Trending", true) || it.name.contains("Cinema", true) || it.name.contains("Hollywood", true)
             }
             return newHomePageResponse(sorted, hasNext = false)
+        }
+
+        if (request.data == "midnight") {
+            val url = if (page <= 1) "https://movieboxwatch.com/web/midnight" else "https://movieboxwatch.com/web/midnight?page=$page"
+            val doc = app.get(url, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://movieboxwatch.com/")).document
+            val nuxtRaw = doc.selectFirst("script#__NUXT_DATA__")?.data()?.takeIf { it.isNotBlank() }
+                ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+            val arr = runCatching { JSONArray(nuxtRaw) }.getOrNull()
+                ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+            val root = resolveNuxt(arr, 0, 0) as? JSONObject
+                ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+            val collected = mutableListOf<SearchResponse>()
+            collectSubjectsFromNuxt(root, collected)
+            val items = collected.distinctBy { it.url }
+            return newHomePageResponse(HomePageList(request.name, items), hasNext = items.size >= 15)
         }
 
         val apiPage = (page - 1).coerceAtLeast(0)
@@ -411,6 +427,25 @@ class MovieBoxProvider : MainAPI() {
                 out
             }
             else -> value
+        }
+    }
+
+    private fun collectSubjectsFromNuxt(node: Any?, out: MutableList<SearchResponse>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("subjectId") && node.has("title")) {
+                    node.toSearchResponse()?.let { out.add(it) }
+                } else {
+                    for (key in node.keys()) {
+                        collectSubjectsFromNuxt(node.opt(key), out)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectSubjectsFromNuxt(node.opt(i), out)
+                }
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.purveshshinde.streamforge.vegamovies
 
+import android.util.Base64
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
@@ -13,13 +15,18 @@ import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.getQualityFromName
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -72,6 +79,10 @@ class VegaMoviesProvider : MainAPI() {
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
         private val SHRINKME_URL_REGEX = Regex("""[?&]url=([^&]+)""")
         private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
+        private val FASTDL_LINK_REGEX = Regex("""dl\.php\?link=(https?://[^"'&\s<>]+)""")
+        private val VCLOUD_ATOB_REGEX = Regex("""var\s+url\s*=\s*atob\(atob\(['"]([A-Za-z0-9+/=]+)['"]\)\)""")
+        private val SEASON_NUM_REGEX = Regex("""Season\s*(\d{1,2})|\bS(\d{1,2})\b""", RegexOption.IGNORE_CASE)
+        private val EP_NUM_REGEX = Regex("""\bE(?:P)?\s*(\d{1,3})\b|Episode\s*(\d{1,3})""", RegexOption.IGNORE_CASE)
     }
 
     private fun baseHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
@@ -252,8 +263,30 @@ class VegaMoviesProvider : MainAPI() {
             put("links", linkArr)
         }.toString()
 
-        val tvType = if (SERIES_TITLE_REGEX.containsMatchIn(title)) TvType.TvSeries else TvType.Movie
-        return newMovieLoadResponse(title, url, tvType, data) {
+        val isSeries = SERIES_TITLE_REGEX.containsMatchIn(title) || url.contains("season-", true)
+        if (isSeries) {
+            val seNum = SEASON_NUM_REGEX.find(title)?.let { m ->
+                m.groupValues[1].ifEmpty { m.groupValues[2] }.toIntOrNull()
+            } ?: 1
+            val epNum = EP_NUM_REGEX.find(title)?.let { m ->
+                m.groupValues[1].ifEmpty { m.groupValues[2] }.toIntOrNull()
+            } ?: 1
+            val episodes = listOf(
+                newEpisode(data) {
+                    this.season = seNum
+                    this.episode = epNum
+                    this.name = "Episode $epNum"
+                }
+            )
+            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.recommendations = recommendations
+            }
+        }
+
+        return newMovieLoadResponse(title, url, TvType.Movie, data) {
             this.posterUrl = poster
             this.plot = plot
             this.year = year
@@ -326,13 +359,98 @@ class VegaMoviesProvider : MainAPI() {
                                     callback.invoke(link)
                                 }
                             }
-                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, taggedCallback)
+                            when {
+                                hostUrl.contains("fastdl.", ignoreCase = true) ->
+                                    extractFastdl(hostUrl, qLabel, taggedCallback)
+                                hostUrl.contains("vcloud.", ignoreCase = true) ->
+                                    extractVcloud(hostUrl, qLabel, subtitleCallback, taggedCallback)
+                                hostUrl.contains("vegadrive.", ignoreCase = true) ->
+                                    extractVegadrive(hostUrl, subtitleCallback, taggedCallback)
+                                else ->
+                                    loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, taggedCallback)
+                            }
                         }.getOrDefault(false)
                     } ?: false
                 }
             }.awaitAll()
         }
         return results.any { it }
+    }
+
+    private suspend fun extractFastdl(
+        url: String,
+        qLabel: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = app.get(url, headers = baseHeaders("https://link.neodrive.pro/")).text
+        val directUrls = FASTDL_LINK_REGEX.findAll(html)
+            .map { it.groupValues[1] }
+            .distinct()
+            .toList()
+        if (directUrls.isEmpty()) return false
+        val q = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
+        directUrls.forEachIndexed { idx, streamUrl ->
+            val label = buildString {
+                append("FastDL")
+                if (qLabel.isNotBlank()) append(" [$qLabel]")
+                if (directUrls.size > 1) append(" #${idx + 1}")
+            }
+            callback.invoke(
+                newExtractorLink("FastDL", label, streamUrl, ExtractorLinkType.VIDEO) {
+                    this.referer = url
+                    this.quality = q
+                }
+            )
+        }
+        return true
+    }
+
+    private suspend fun extractVcloud(
+        url: String,
+        qLabel: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = app.get(url, headers = baseHeaders("https://link.neodrive.pro/")).text
+        val encoded = VCLOUD_ATOB_REGEX.find(html)?.groupValues?.get(1)
+        if (encoded != null) {
+            val step1 = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+            val resolved = String(Base64.decode(step1, Base64.DEFAULT), Charsets.UTF_8)
+            if (resolved.startsWith("http")) {
+                if (resolved.contains(".mp4", true) || resolved.contains(".mkv", true) || resolved.contains(".m3u8", true)) {
+                    val t = if (resolved.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    callback.invoke(
+                        newExtractorLink("VCloud", if (qLabel.isNotBlank()) "VCloud [$qLabel]" else "VCloud", resolved, t) {
+                            this.referer = url
+                            this.quality = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
+                        }
+                    )
+                    return true
+                }
+                if (loadExtractor(resolved, url, subtitleCallback, callback)) return true
+            }
+        }
+        return loadExtractor(url, "$mainUrl/", subtitleCallback, callback)
+    }
+
+    private suspend fun extractVegadrive(
+        url: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val doc = app.get(url, headers = baseHeaders("https://link.neodrive.pro/")).document
+        val subLinks = doc.select("a[href^=http]").mapNotNull { a ->
+            val href = a.attr("href").trim()
+            val lower = href.lowercase()
+            if (lower.contains("/d/") || lower.contains("gofile") || lower.contains("vikingfile") ||
+                lower.contains("hubcloud") || lower.contains("gdflix") || lower.contains("pixeldrain")
+            ) href else null
+        }.distinct()
+        var ok = false
+        for (s in subLinks) {
+            if (loadExtractor(s, url, subtitleCallback, callback)) ok = true
+        }
+        return ok
     }
 
     private suspend fun resolveNeodrive(neodriveUrl: String, referer: String): List<String> {
