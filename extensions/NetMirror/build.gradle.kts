@@ -7,6 +7,7 @@ android {
 }
 
 cloudstream {
+    iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/NetMirror/netmirror_logo.png"
     language = "en"
     description = "Stream movies and web series from NetMirror"
     authors = listOf("PurveshShinde")

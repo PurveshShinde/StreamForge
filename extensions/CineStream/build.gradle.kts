@@ -7,6 +7,7 @@ android {
 }
 
 cloudstream {
+    iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/CineStream/cinestream_logo.png"
     language = "en"
     description = "Stream movies, TV series, and anime from CineStream, CineSimkl, and CineTmdb"
     authors = listOf("PurveshShinde")

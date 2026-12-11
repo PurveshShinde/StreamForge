@@ -16,6 +16,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/10xFlix/10xflix_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-7aa3cd2d3e2939857609c645d6e6f9242775a78743fe64143a8e7e6fb0df06ce"
     },
@@ -37,6 +38,7 @@
             "TvSeries",
             "Anime"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/4KHDHub/4khdhub_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-495d23d09e22b0ed7b66998d482974f30e163320ebf9dfc81ea28906e738c837"
     },
@@ -58,6 +60,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/AniVortex/anivortex_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-f40de5a3ede8012096a058366e476e60b6abcfe49ee140a42704a0e5970923ce"
     },
@@ -79,6 +82,7 @@
             "TvSeries",
             "Anime"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/CineStream/cinestream_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-ac7030f2b0480d7bf43159d20a569b2c42a90b6f271a69a74e35cb3f18bfccf0"
     },
@@ -99,6 +103,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Goojara/goojara_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-f66a468a6ff8fdd9bdb7416b92387701729fa9aa958297bfd92fe7fe0de4052b"
     },
@@ -119,6 +124,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieBox/moviebox_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-0fd94b0d6b0e5c1cd2a936cfc48d2ad9f1522f655cf5a0912536991de5163cd7"
     },
@@ -140,6 +146,7 @@
             "TvSeries",
             "Anime"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Movies4u/movies4u_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-e0154515005e37b80637b583d28b4d065d03af73e9113a1d83af2b8385c6d246"
     },
@@ -179,6 +186,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/NetMirror/netmirror_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-fc48267018ca648198d75ba671833c11f254a5289b352a3f92e35ab172cbe927"
     },
@@ -199,6 +207,7 @@
             "Movie",
             "TvSeries"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Novafork/novafork_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-9de68e82d83c04e48be4231c6d9c18c481de9bf596b9c42aeba179c7f6f9e1c4"
     },
@@ -241,6 +250,7 @@
             "TvSeries",
             "Anime"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/StreamPlay/streamplay_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-667adf2b8ac7a64f2fa3c02271ebeb85da8a7723789df606095ef97ab1af525b"
     },
@@ -262,6 +272,7 @@
             "TvSeries",
             "Anime"
         ],
+        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/VegaMovies/vegamovies_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-d723c35ade1e4218481684b254adeafd7e75eaa2343e174e31eb28e7ef8bfa98"
     }

@@ -7,6 +7,7 @@ android {
 }
 
 cloudstream {
+    iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/10xFlix/10xflix_logo.png"
     language = "hi"
     description = "Stream and download movies from 10xFlix"
     authors = listOf("PurveshShinde")

@@ -7,6 +7,7 @@ android {
 }
 
 cloudstream {
+    iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Goojara/goojara_logo.png"
     language = "en"
     description = "Stream movies and TV series from Goojara"
     authors = listOf("PurveshShinde")

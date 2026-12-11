@@ -7,6 +7,7 @@ android {
 }
 
 cloudstream {
+    iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/AniVortex/anivortex_logo.png"
     language = "hi"
     description = "Stream anime in Hindi, Tamil, Telugu, and Japanese from AniVortex"
     authors = listOf("PurveshShinde")
