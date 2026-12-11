@@ -101,20 +101,20 @@ internal object SettingsProviders {
             ).also { it.bottomMargin = 6.dp(context) }
         }
         pillRow.addView(SettingsWidgets.pillBtn(context, "✓ All",
-            Color.parseColor("#4ADE80"), Color.parseColor("#0A1A0F"),
-            Color.parseColor("#1A3A1F")) {
+            Color.parseColor("#A3A3A3"), Color.parseColor("#0A0A0A"),
+            Color.parseColor("#171717")) {
             order.forEach { pendingChanges[it] = true }; rebuild()
             Toast.makeText(context, "All providers enabled", Toast.LENGTH_SHORT).show()
         })
         pillRow.addView(SettingsWidgets.hSpacer(context, 8))
         pillRow.addView(SettingsWidgets.pillBtn(context, "✕ None", theme.DANGER_COLOR,
-            Color.parseColor("#1A0A0D"), Color.parseColor("#3A1520")) {
+            Color.parseColor("#0A0A0A"), Color.parseColor("#171717")) {
             order.forEach { pendingChanges[it] = false }; rebuild()
             Toast.makeText(context, "All providers disabled", Toast.LENGTH_SHORT).show()
         })
         pillRow.addView(SettingsWidgets.hSpacer(context, 8))
         pillRow.addView(SettingsWidgets.pillBtn(context, "↺ Reset Order", theme.ACCENT_START,
-            Color.parseColor("#1A1730"), Color.parseColor("#2E2850")) {
+            Color.parseColor("#0A0A0A"), Color.parseColor("#171717")) {
             val stremioKeys = Settings.getStremioAddons().map { Settings.stremioAddonKey(it.name) }
             order.clear(); order.addAll(Settings.DEFAULT_ORDER + stremioKeys); rebuild()
             Toast.makeText(context, "Order reset — tap Save to apply", Toast.LENGTH_SHORT).show()
@@ -130,8 +130,8 @@ internal object SettingsProviders {
             setPadding(4.dp(context), 6.dp(context), 4.dp(context), 6.dp(context))
             background = GradientDrawable().apply {
                 cornerRadius = 10f.dp(context)
-                setColor(Color.parseColor("#0F1020"))
-                setStroke(1, Color.parseColor("#2A2D45"))
+                setColor(Color.parseColor("#0A0A0A"))
+                setStroke(1, Color.parseColor("#171717"))
             }
 
             val col = LinearLayout(context).apply {
@@ -152,7 +152,7 @@ internal object SettingsProviders {
             addView(col)
 
             val sw = SettingsWidgets.styledSwitch(context, newProviderDefaultOnNow(),
-                trackOnColor = Color.parseColor("#4ADE80"))
+                trackOnColor = Color.parseColor("#A3A3A3"))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 isClickable = true; isFocusable = true; isFocusableInTouchMode = false
@@ -174,7 +174,7 @@ internal object SettingsProviders {
             addView(TextView(context).apply {
                 text      = "🧲 = off by default  ·  🔌 = Stremio addon  ·  ↑↓ or # = order\n💡 Higher position = loads faster"
                 textSize  = 10f
-                setTextColor(Color.parseColor("#44475A"))
+                setTextColor(Color.parseColor("#262626"))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).also { it.bottomMargin = 4.dp(context) }
@@ -218,7 +218,7 @@ internal object SettingsProviders {
         // Header row
         val chevron = TextView(context).apply { text = "▼"; textSize = 11f; setTextColor(theme.TEXT_SECONDARY) }
         val summary = TextView(context).apply {
-            textSize = 11f; setTextColor(Color.parseColor("#5A5E7A"))
+            textSize = 11f; setTextColor(Color.parseColor("#525252"))
             setPadding(0, 0, 8.dp(context), 0)
         }
         fun updateSummary() { summary.text = "${order.count { providerEnabled(it) }} / ${order.size} on" }
@@ -272,13 +272,13 @@ internal object SettingsProviders {
             addView(TextView(context).apply {
                 text = "$index"; textSize = 11f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(if (isTorrent) Color.parseColor("#5A3E1E") else theme.ACCENT_START)
+                setTextColor(if (isTorrent) Color.parseColor("#262626") else theme.ACCENT_START)
                 gravity  = Gravity.CENTER
                 setPadding(4.dp(context), 4.dp(context), 4.dp(context), 4.dp(context))
                 background = GradientDrawable().apply {
                     cornerRadius = 6f.dp(context)
-                    setColor(Color.parseColor("#1A1730"))
-                    setStroke(1, if (isTorrent) Color.parseColor("#3A2810") else Color.parseColor("#2E2850"))
+                    setColor(Color.parseColor("#0A0A0A"))
+                    setStroke(1, if (isTorrent) Color.parseColor("#171717") else Color.parseColor("#171717"))
                 }
                 minWidth = 28.dp(context)
                 isClickable = true; isFocusable = true; isFocusableInTouchMode = false
@@ -290,14 +290,14 @@ internal object SettingsProviders {
             addView(TextView(context).apply {
                 text = label; textSize = 14f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(if (isTorrent) Color.parseColor("#C87C3A") else theme.TEXT_PRIMARY)
+                setTextColor(if (isTorrent) Color.parseColor("#A3A3A3") else theme.TEXT_PRIMARY)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
 
             fun arrowBtn(sym: String, active: Boolean, action: () -> Unit) =
                 TextView(context).apply {
                     text = sym; textSize = 17f; gravity = Gravity.CENTER
-                    setTextColor(if (active) theme.ACCENT_START else Color.parseColor("#252840"))
+                    setTextColor(if (active) theme.ACCENT_START else Color.parseColor("#171717"))
                     setPadding(9.dp(context), 6.dp(context), 9.dp(context), 6.dp(context))
                     isClickable = active; isFocusable = active; isFocusableInTouchMode = false
                     if (active) {
@@ -314,7 +314,7 @@ internal object SettingsProviders {
 
             val effectiveChecked = pendingChanges[key] as? Boolean ?: Settings.enabled(key)
             val sw = SettingsWidgets.styledSwitch(context, effectiveChecked,
-                trackOnColor = if (isTorrent) Color.parseColor("#8B5E3C") else theme.SWITCH_ON)
+                trackOnColor = if (isTorrent) Color.parseColor("#525252") else theme.SWITCH_ON)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 isClickable = true; isFocusable = true; isFocusableInTouchMode = false
@@ -340,8 +340,8 @@ internal object SettingsProviders {
             isFocusable = true; isFocusableInTouchMode = true
             background = GradientDrawable().apply {
                 cornerRadius = 10f.dp(context)
-                setColor(Color.parseColor("#1A1E28"))
-                setStroke(1, Color.parseColor("#2E2850"))
+                setColor(Color.parseColor("#0A0A0A"))
+                setStroke(1, Color.parseColor("#171717"))
             }
         }
         val wrapper = LinearLayout(context).apply {

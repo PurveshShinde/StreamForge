@@ -41,13 +41,13 @@ internal object SettingsWebView {
     private fun configFor(type: LoginType) = when (type) {
         LoginType.SHOWBOX -> Config(
             "Login to Febbox", "https://www.febbox.com/",
-            Color.parseColor("#F59E0B"), Color.parseColor("#D97706"),
+            Color.parseColor("#A3A3A3"), Color.parseColor("#A3A3A3"),
             "UI Token", "ui",
             "(()=>{let m=document.cookie.match(/(?:^|;\\s*)ui=([^;]*)/);return m?decodeURIComponent(m[1]):''})()"
         )
         LoginType.GRAMCINEMA -> Config(
             "Login to GramCinema", "https://bollywood.eu.org/",
-            Color.parseColor("#F472B6"), Color.parseColor("#EC4899"),
+            Color.parseColor("#A3A3A3"), Color.parseColor("#A3A3A3"),
             "Bearer Token", "bearer_token",
             "(()=>{const isReal=t=>t&&t.startsWith('eyJ0eXAiOi')&&!t.includes(' ');for(let k of ['token','bearer_token','access_token','auth_token','jwt','bearerToken','authToken','user_token','userToken','accessToken','authAccessToken']){let t=localStorage.getItem(k)||sessionStorage.getItem(k);if(isReal(t)){console.log('Found real token via key: '+k);return t;}}for(let i=0;i<localStorage.length;i++){let v=(localStorage.getItem(localStorage.key(i))||'').replace(/^Bearer\\s+/i,'').replace(/[\"']/g,'').trim();if(isReal(v)){console.log('Found real token hidden in storage!');return v;}}return '';})()"
         )
@@ -90,7 +90,7 @@ internal object SettingsWebView {
 
         val progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 3.dp(context))
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#22C55E"))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#A3A3A3"))
             max = 100; progress = 10
         }
 
@@ -115,7 +115,7 @@ internal object SettingsWebView {
         val cookieControls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(16.dp(context), 6.dp(context), 16.dp(context), 6.dp(context))
-            addView(SettingsWidgets.pillBtn(context, "💾 Save Cookies", Color.parseColor("#10B981"), Color.parseColor("#0B1120"), Color.parseColor("#059669")) {
+            addView(SettingsWidgets.pillBtn(context, "💾 Save Cookies", Color.parseColor("#525252"), Color.parseColor("#0A0A0A"), Color.parseColor("#525252")) {
                 val cookies = CookieManager.getInstance().getCookie(currentUrl)
                 if (!cookies.isNullOrBlank()) {
                     Settings.saveCookieForDomain(currentUrl, cookies)
@@ -189,14 +189,14 @@ internal object SettingsWebView {
             setPadding(16.dp(context), 12.dp(context), 10.dp(context), 12.dp(context))
             background = theme.colorDrawable(theme.BG_CARD)
 
-            addView(SettingsWidgets.accentBar(context, Color.parseColor("#22C55E"), Color.parseColor("#16A34A")))
+            addView(SettingsWidgets.accentBar(context, Color.parseColor("#A3A3A3"), Color.parseColor("#525252")))
             addView(TextView(context).apply {
                 text = "🌐 Cloudflare Bypass"; textSize = 14f; setTypeface(null, Typeface.BOLD)
                 setTextColor(theme.TEXT_PRIMARY)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(SettingsWidgets.hSpacer(context, 8))
-            addView(SettingsWidgets.pillBtn(context, "🖱 TV Cursor", Color.parseColor("#22C55E"), theme.BG_CARD, Color.parseColor("#22C55E")) {
+            addView(SettingsWidgets.pillBtn(context, "🖱 TV Cursor", Color.parseColor("#A3A3A3"), theme.BG_CARD, Color.parseColor("#A3A3A3")) {
                 tvCursor.toggle()
                 Toast.makeText(
                     context,
@@ -205,7 +205,7 @@ internal object SettingsWebView {
                 ).show()
             })
             addView(SettingsWidgets.hSpacer(context, 8))
-            addView(SettingsWidgets.pillBtn(context, "✕ Close", theme.TEXT_SECONDARY, theme.BG_CARD, Color.parseColor("#2A2D3E")) { dialogRef?.dismiss() })
+            addView(SettingsWidgets.pillBtn(context, "✕ Close", theme.TEXT_SECONDARY, theme.BG_CARD, Color.parseColor("#171717")) { dialogRef?.dismiss() })
         }
 
         val root = LinearLayout(context).apply {
@@ -440,7 +440,7 @@ internal object SettingsWebView {
                 ).show()
             })
             addView(SettingsWidgets.hSpacer(context, 8))
-            addView(SettingsWidgets.pillBtn(context, "✕ Close", theme.TEXT_SECONDARY, theme.BG_CARD, Color.parseColor("#2A2D3E")) { dialogRef?.dismiss() })
+            addView(SettingsWidgets.pillBtn(context, "✕ Close", theme.TEXT_SECONDARY, theme.BG_CARD, Color.parseColor("#171717")) { dialogRef?.dismiss() })
         }
 
         val root = LinearLayout(context).apply {

@@ -94,8 +94,8 @@ internal object SettingsWidgets {
     fun dangerBtn(context: Context, label: String, onClick: () -> Unit) = pillBtn(
         context, label,
         SettingsTheme.DANGER_COLOR,
-        Color.parseColor("#1A0A0D"),
-        Color.parseColor("#3A1520"),
+        Color.parseColor("#0A0A0A"),
+        Color.parseColor("#171717"),
         onClick
     )
 
@@ -112,7 +112,7 @@ internal object SettingsWidgets {
         isClickable = false; isFocusable = false; isFocusableInTouchMode = false
         thumbTintList = android.content.res.ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(android.graphics.Color.WHITE, Color.parseColor("#9099B8"))
+            intArrayOf(android.graphics.Color.WHITE, Color.parseColor("#737373"))
         )
         trackTintList = android.content.res.ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),

@@ -68,7 +68,7 @@ private fun mountComposeSlider(
     // Colore fisso richiesto per: pista non selezionata + pallini degli scatti
     // sulla parte selezionata (invertito rispetto ai pallini sulla parte non
     // selezionata, che restano nel colore tema come la pista attiva).
-    val fixedTone = androidx.compose.ui.graphics.Color(0xFF494458)
+    val fixedTone = androidx.compose.ui.graphics.Color(0xFF262626)
     composeView.setContent {
         androidx.compose.material3.MaterialTheme {
             androidx.compose.material3.Slider(

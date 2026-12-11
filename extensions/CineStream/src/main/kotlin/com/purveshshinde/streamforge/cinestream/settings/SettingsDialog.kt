@@ -239,15 +239,15 @@ internal object SettingsDialog {
                 fun refreshRow() {
                     val hasCookie = Settings.hasSavedCookieForDomain(domainObj.domain)
                     statusText.text = if (hasCookie) "✓ Saved" else "Not Saved"
-                    statusText.setTextColor(if (hasCookie) Color.parseColor("#10B981") else Color.parseColor("#6B7280"))
+                    statusText.setTextColor(if (hasCookie) Color.parseColor("#525252") else Color.parseColor("#525252"))
 
                     actionsRow.removeAllViews()
-                    actionsRow.addView(SettingsWidgets.pillBtn(context, "🌐 Open", Color.parseColor("#60A5FA"), Color.parseColor("#0B1120"), Color.parseColor("#1D4ED8")) {
+                    actionsRow.addView(SettingsWidgets.pillBtn(context, "🌐 Open", Color.parseColor("#A3A3A3"), Color.parseColor("#0A0A0A"), Color.parseColor("#262626")) {
                         SettingsWebView.showCloudflareBypass(context, "https://${domainObj.domain}") { refreshRow() }
                     })
                     if (hasCookie) {
                         actionsRow.addView(SettingsWidgets.hSpacer(context, 6))
-                        actionsRow.addView(SettingsWidgets.pillBtn(context, "✕ Remove", Color.parseColor("#EF4444"), Color.parseColor("#0B1120"), Color.parseColor("#DC2626")) {
+                        actionsRow.addView(SettingsWidgets.pillBtn(context, "✕ Remove", Color.parseColor("#525252"), Color.parseColor("#0A0A0A"), Color.parseColor("#262626")) {
                             Settings.removeCookieForDomain(domainObj.domain)
                             refreshRow()
                             Toast.makeText(context, "Cookie removed for ${domainObj.displayName}", Toast.LENGTH_SHORT).show()
@@ -292,16 +292,16 @@ internal object SettingsDialog {
         pending: MutableMap<String, Any?>
     ): View {
         val theme          = SettingsTheme
-        val TOKEN_ACCENT   = Color.parseColor("#F59E0B")
-        val CLIP_TEXT      = Color.parseColor("#94A3B8")
-        val CLIP_BG        = Color.parseColor("#0F1520")
-        val CLIP_BORDER    = Color.parseColor("#1E2A3A")
-        val SHOWBOX_ACCENT = Color.parseColor("#F59E0B")
+        val TOKEN_ACCENT   = Color.parseColor("#A3A3A3")
+        val CLIP_TEXT      = Color.parseColor("#A3A3A3")
+        val CLIP_BG        = Color.parseColor("#0A0A0A")
+        val CLIP_BORDER    = Color.parseColor("#171717")
+        val SHOWBOX_ACCENT = Color.parseColor("#A3A3A3")
         val SHOWBOX_BG     = Color.parseColor("#13100A")
-        val SHOWBOX_BORDER = Color.parseColor("#3A2800")
-        val WYZIE_ACCENT   = Color.parseColor("#818CF8")
-        val WYZIE_BG       = Color.parseColor("#0E0C1A")
-        val WYZIE_BORDER   = Color.parseColor("#2E2060")
+        val SHOWBOX_BORDER = Color.parseColor("#171717")
+        val WYZIE_ACCENT   = Color.parseColor("#A3A3A3")
+        val WYZIE_BG       = Color.parseColor("#0A0A0A")
+        val WYZIE_BORDER   = Color.parseColor("#171717")
 
         val card = SettingsWidgets.cardContainer(context)
 
@@ -363,7 +363,7 @@ internal object SettingsDialog {
                     else -> ""
                 }
                 textSize = 10f; setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(Color.parseColor("#4ADE80"))
+                setTextColor(Color.parseColor("#A3A3A3"))
                 setPadding(0, 0, 8.dp(context), 0)
             }
 
@@ -528,9 +528,9 @@ internal object SettingsDialog {
         })
 
         // ── GramCinema section header ────────────────────────────
-        val GRAM_ACCENT = Color.parseColor("#F472B6")
-        val GRAM_BG     = Color.parseColor("#1A0A12")
-        val GRAM_BORDER = Color.parseColor("#4A1530")
+        val GRAM_ACCENT = Color.parseColor("#A3A3A3")
+        val GRAM_BG     = Color.parseColor("#0A0A0A")
+        val GRAM_BORDER = Color.parseColor("#171717")
         content.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity     = Gravity.CENTER_VERTICAL
@@ -573,7 +573,7 @@ internal object SettingsDialog {
         val savedBadge = TextView(context).apply {
             text = anyBadgeText()
             textSize = 10f; setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Color.parseColor("#4ADE80"))
+            setTextColor(Color.parseColor("#A3A3A3"))
             setPadding(0, 0, 8.dp(context), 0)
         }
 
@@ -586,7 +586,7 @@ internal object SettingsDialog {
             isClickable = true; isFocusable = true; isFocusableInTouchMode = false
             background  = theme.stateDrawable(context)
 
-            addView(SettingsWidgets.accentBar(context, TOKEN_ACCENT, Color.parseColor("#818CF8")))
+            addView(SettingsWidgets.accentBar(context, TOKEN_ACCENT, Color.parseColor("#A3A3A3")))
             addView(TextView(context).apply {
                 text = "🔑  API Tokens"; textSize = 12f
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -613,13 +613,13 @@ internal object SettingsDialog {
 
     private fun buildStremioAddonsCard(context: Context, onRegisterCommit: (() -> Unit) -> Unit): View {
         val theme         = SettingsTheme
-        val ADDON_ACCENT  = Color.parseColor("#22D3EE")
-        val ADDON_BG      = Color.parseColor("#0A1820")
-        val ADDON_BORDER  = Color.parseColor("#1A3040")
-        val TYPE_HTTPS    = Color.parseColor("#4ADE80")
-        val TYPE_TORRENT  = Color.parseColor("#FACC15")
-        val TYPE_DEBRID   = Color.parseColor("#F472B6")
-        val TYPE_SUBTITLE = Color.parseColor("#C084FC")
+        val ADDON_ACCENT  = Color.parseColor("#A3A3A3")
+        val ADDON_BG      = Color.parseColor("#0A0A0A")
+        val ADDON_BORDER  = Color.parseColor("#171717")
+        val TYPE_HTTPS    = Color.parseColor("#A3A3A3")
+        val TYPE_TORRENT  = Color.parseColor("#D4D4D4")
+        val TYPE_DEBRID   = Color.parseColor("#A3A3A3")
+        val TYPE_SUBTITLE = Color.parseColor("#A3A3A3")
 
         fun typeColor(t: Settings.AddonType) = when (t) {
             Settings.AddonType.HTTPS     -> TYPE_HTTPS
@@ -719,7 +719,7 @@ internal object SettingsDialog {
                     setPadding(12.dp(context), 10.dp(context), 12.dp(context), 10.dp(context))
                     background = GradientDrawable().apply {
                         cornerRadius = 8f.dp(context); setColor(Color.parseColor("#0D1117"))
-                        setStroke(1, Color.parseColor("#2E2850"))
+                        setStroke(1, Color.parseColor("#171717"))
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -743,7 +743,7 @@ internal object SettingsDialog {
                     setPadding(12.dp(context), 10.dp(context), 12.dp(context), 10.dp(context))
                     background = GradientDrawable().apply {
                         cornerRadius = 8f.dp(context); setColor(Color.parseColor("#0D1117"))
-                        setStroke(1, Color.parseColor("#2E2850"))
+                        setStroke(1, Color.parseColor("#171717"))
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -751,9 +751,9 @@ internal object SettingsDialog {
                 }
                 row.addView(urlField)
 
-                val CLIP_TEXT   = Color.parseColor("#94A3B8")
-                val CLIP_BG     = Color.parseColor("#0F1520")
-                val CLIP_BORDER = Color.parseColor("#1E2A3A")
+                val CLIP_TEXT   = Color.parseColor("#A3A3A3")
+                val CLIP_BG     = Color.parseColor("#0A0A0A")
+                val CLIP_BORDER = Color.parseColor("#171717")
                 row.addView(LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
@@ -816,13 +816,13 @@ internal object SettingsDialog {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).also { it.setMargins(16.dp(context), 6.dp(context), 16.dp(context), 8.dp(context)) }
             background = GradientDrawable().apply {
-                cornerRadius = 10f.dp(context); setColor(Color.parseColor("#0C1A2E"))
-                setStroke(2, Color.parseColor("#1D4ED8"))
+                cornerRadius = 10f.dp(context); setColor(Color.parseColor("#0A0A0A"))
+                setStroke(2, Color.parseColor("#262626"))
             }
             addView(View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(8.dp(context), 8.dp(context))
                     .also { it.marginEnd = 10.dp(context); it.topMargin = 2.dp(context) }
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#3B82F6")) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#525252")) }
             })
             val noteCol = LinearLayout(context).apply {
                 orientation  = LinearLayout.VERTICAL
@@ -830,15 +830,15 @@ internal object SettingsDialog {
             }
             noteCol.addView(TextView(context).apply {
                 text = "Only IMDB Supported Addons"; textSize = 12f
-                setTypeface(null, android.graphics.Typeface.BOLD); setTextColor(Color.parseColor("#60A5FA"))
+                setTypeface(null, android.graphics.Typeface.BOLD); setTextColor(Color.parseColor("#A3A3A3"))
             })
             noteCol.addView(TextView(context).apply {
                 text = "Only addons that have support of IMDB & No catalog addons are supported"
-                textSize = 11f; setTextColor(Color.parseColor("#93C5FD")); setPadding(0, 3.dp(context), 0, 0)
+                textSize = 11f; setTextColor(Color.parseColor("#D4D4D4")); setPadding(0, 3.dp(context), 0, 0)
             })
             noteCol.addView(TextView(context).apply {
                 text = "💡 Tap the type badge on each addon to cycle between HTTPS → TORRENT → DEBRID → SUBTITLE"
-                textSize = 11f; setTextColor(Color.parseColor("#7DD3FC")); setPadding(0, 6.dp(context), 0, 0)
+                textSize = 11f; setTextColor(Color.parseColor("#D4D4D4")); setPadding(0, 6.dp(context), 0, 0)
             })
             addView(noteCol)
         }
@@ -847,7 +847,7 @@ internal object SettingsDialog {
 
         val chevron = TextView(context).apply { text = "▼"; textSize = 11f; setTextColor(theme.TEXT_SECONDARY) }
         val summary = TextView(context).apply {
-            textSize = 11f; setTextColor(Color.parseColor("#5A5E7A"))
+            textSize = 11f; setTextColor(Color.parseColor("#525252"))
             setPadding(0, 0, 8.dp(context), 0)
             text = if (addons.isEmpty()) "" else "${addons.size} addon${if (addons.size == 1) "" else "s"}"
         }
@@ -859,7 +859,7 @@ internal object SettingsDialog {
             isClickable = true; isFocusable = true; isFocusableInTouchMode = false
             background  = theme.stateDrawable(context)
 
-            addView(SettingsWidgets.accentBar(context, ADDON_ACCENT, Color.parseColor("#0891B2")))
+            addView(SettingsWidgets.accentBar(context, ADDON_ACCENT, Color.parseColor("#525252")))
             addView(TextView(context).apply {
                 text = "🔌  Stremio Addons"; textSize = 12f
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -926,7 +926,7 @@ internal object SettingsDialog {
                 minWidth = 32.dp(context)
             }
 
-            addView(SettingsWidgets.pillBtn(context, " - ", theme.TEXT_PRIMARY, Color.parseColor("#1A1E28"), Color.parseColor("#2E2850")) {
+            addView(SettingsWidgets.pillBtn(context, " - ", theme.TEXT_PRIMARY, Color.parseColor("#0A0A0A"), Color.parseColor("#171717")) {
                 if (currentVal > 1) {
                     currentVal--
                     pending[Settings.CONCURRENCY_KEY] = currentVal
@@ -934,7 +934,7 @@ internal object SettingsDialog {
                 }
             })
             addView(valText)
-            addView(SettingsWidgets.pillBtn(context, " + ", theme.TEXT_PRIMARY, Color.parseColor("#1A1E28"), Color.parseColor("#2E2850")) {
+            addView(SettingsWidgets.pillBtn(context, " + ", theme.TEXT_PRIMARY, Color.parseColor("#0A0A0A"), Color.parseColor("#171717")) {
                 if (currentVal < 50) {
                     currentVal++
                     pending[Settings.CONCURRENCY_KEY] = currentVal
@@ -954,7 +954,7 @@ internal object SettingsDialog {
             orientation = LinearLayout.VERTICAL
             setPadding(28.dp(context), 32.dp(context), 28.dp(context), 24.dp(context))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1A1730"), theme.BG_DARK))
+                intArrayOf(Color.parseColor("#0A0A0A"), theme.BG_DARK))
 
             addView(View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(48.dp(context), 4.dp(context))

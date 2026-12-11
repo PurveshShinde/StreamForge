@@ -40,8 +40,8 @@ internal class TvTouchCursor(
     private val cursorView: View = View(context).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#8022C55E"))
-            setStroke(2.dp(context), Color.parseColor("#22C55E"))
+            setColor(Color.parseColor("#80A3A3A3"))
+            setStroke(2.dp(context), Color.parseColor("#A3A3A3"))
         }
         layoutParams = FrameLayout.LayoutParams(cursorSize, cursorSize)
         visibility = View.GONE
