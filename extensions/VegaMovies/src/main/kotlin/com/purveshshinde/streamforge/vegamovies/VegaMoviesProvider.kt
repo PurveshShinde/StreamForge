@@ -224,20 +224,21 @@ class VegaMoviesProvider : MainAPI() {
         val plot = doc.selectFirst(".post-content p, .story-text p")?.text()?.trim()
         val year = YEAR_REGEX.find(title)?.groupValues?.get(1)?.toIntOrNull()
 
-        val recommendations = doc.select(".related-post li")
-            .mapNotNull { li ->
-                val a = li.selectFirst("a[href]") ?: return@mapNotNull null
-                val rHref = fixUrl(a.attr("href"))
-                val rTitle = a.text().trim().ifEmpty { return@mapNotNull null }
-                val rPoster = fixUrlNull(li.selectFirst("img")?.attr("src"))
-                val isTv = SERIES_TITLE_REGEX.containsMatchIn(rTitle)
-                if (isTv) {
-                    newTvSeriesSearchResponse(rTitle, rHref, TvType.TvSeries) { this.posterUrl = rPoster }
-                } else {
-                    newMovieSearchResponse(rTitle, rHref, TvType.Movie) { this.posterUrl = rPoster }
-                }
-            }
-            .distinctBy { it.url }
+        val catUrl = doc.selectFirst("a[rel=category tag], .entry-categories a[href], .post-meta a[href*=/]")
+            ?.attr("href")
+            ?.let { fixUrl(it) }
+            ?: "$mainUrl/"
+        val recommendations = withTimeoutOrNull(3_500L) {
+            runCatching {
+                val recDoc = app.get(catUrl, headers = baseHeaders(), interceptor = cfKiller).document
+                recDoc.select("aside, .sidebar, .widget, footer").remove()
+                recDoc.select("article.short")
+                    .mapNotNull { it.toSearchResponse() }
+                    .filter { it.url != url }
+                    .distinctBy { it.url }
+                    .take(12)
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
 
         val linkArr = JSONArray()
         doc.select("a[href]").forEach { a ->
@@ -321,14 +322,13 @@ class VegaMoviesProvider : MainAPI() {
         val resolvedHosts = coroutineScope {
             uniqueRawLinks.map { (rawUrl, qLabel) ->
                 async {
-                    withTimeoutOrNull(8_000L) {
+                    withTimeoutOrNull(5_000L) {
                         runCatching {
-                            val hosts = if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
-                                resolveNeodrive(rawUrl, watchUrl)
+                            if (rawUrl.contains("neodrive.pro", ignoreCase = true)) {
+                                resolveNeodrive(rawUrl, watchUrl, qLabel)
                             } else {
-                                listOf(unwrapShrinkme(rawUrl))
+                                listOf(unwrapShrinkme(rawUrl) to qLabel)
                             }
-                            hosts.map { it to qLabel }
                         }.getOrDefault(emptyList())
                     } ?: emptyList()
                 }
@@ -338,7 +338,7 @@ class VegaMoviesProvider : MainAPI() {
         val results = coroutineScope {
             resolvedHosts.map { (hostUrl, qLabel) ->
                 async {
-                    withTimeoutOrNull(8_000L) {
+                    withTimeoutOrNull(4_500L) {
                         runCatching {
                             val taggedCallback: (ExtractorLink) -> Unit = { link ->
                                 if (qLabel.isNotBlank() && !link.name.contains(qLabel, ignoreCase = true)) {
@@ -397,7 +397,7 @@ class VegaMoviesProvider : MainAPI() {
             }
             callback.invoke(
                 newExtractorLink("FastDL", label, streamUrl, ExtractorLinkType.VIDEO) {
-                    this.referer = url
+                    this.referer = ""
                     this.quality = q
                 }
             )
@@ -446,25 +446,46 @@ class VegaMoviesProvider : MainAPI() {
                 lower.contains("hubcloud") || lower.contains("gdflix") || lower.contains("pixeldrain")
             ) href else null
         }.distinct()
-        var ok = false
-        for (s in subLinks) {
-            if (loadExtractor(s, url, subtitleCallback, callback)) ok = true
+        val res = coroutineScope {
+            subLinks.map { s ->
+                async {
+                    withTimeoutOrNull(4_000L) {
+                        runCatching { loadExtractor(s, url, subtitleCallback, callback) }.getOrDefault(false)
+                    } ?: false
+                }
+            }.awaitAll()
         }
-        return ok
+        return res.any { it }
     }
 
-    private suspend fun resolveNeodrive(neodriveUrl: String, referer: String): List<String> {
+    private suspend fun resolveNeodrive(neodriveUrl: String, referer: String, fallbackQuality: String): List<Pair<String, String>> {
         val doc = app.get(neodriveUrl, headers = baseHeaders(referer)).document
+        val grouped = mutableListOf<Pair<String, String>>()
+        doc.select("section.group").forEach { sec ->
+            val qText = sec.selectFirst(".quality")?.text()?.trim()?.uppercase() ?: fallbackQuality
+            sec.select("a[href^=http]").forEach { a ->
+                val href = unwrapShrinkme(a.attr("href").trim())
+                val lower = href.lowercase()
+                if (!lower.contains("neodrive.pro") && !lower.contains("t.me/") &&
+                    !lower.contains("telegram.") && !lower.contains("1vegamovie") &&
+                    !lower.contains("vegamoviee.") && !lower.contains("filebee.")
+                ) {
+                    grouped.add(href to qText)
+                }
+            }
+        }
+        if (grouped.isNotEmpty()) return grouped
+
         return doc.select("a[href^=http]").mapNotNull { a ->
             val href = unwrapShrinkme(a.attr("href").trim())
             val lower = href.lowercase()
             if (lower.contains("neodrive.pro") || lower.contains("t.me/") ||
                 lower.contains("telegram.") || lower.contains("1vegamovie") ||
-                lower.contains("vegamoviee.")
+                lower.contains("vegamoviee.") || lower.contains("filebee.")
             ) {
                 null
             } else {
-                href
+                href to fallbackQuality
             }
         }
     }
