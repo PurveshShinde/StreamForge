@@ -273,51 +273,61 @@ class TenXFlixProvider : MainAPI() {
                             if (rawUrl.contains("mobilejsr.", ignoreCase = true) && rawUrl.contains("/view/", ignoreCase = true)) {
                                 val unlocked = unlockMobileJsr(rawUrl, watchUrl)
                                 Log.d("10xFlix", "Unlocked ${rawUrl.substringBefore("?")} -> ${unlocked.size} hosts")
-                                unlocked
+                                unlocked.map { hostUrl -> hostUrl to rawUrl }
                             } else {
-                                listOf(rawUrl)
+                                listOf(rawUrl to watchUrl)
                             }
                         }.getOrDefault(emptyList())
                     } ?: emptyList()
                 }
             }.awaitAll()
-        }.flatten().distinct()
+        }.flatten().distinctBy { it.first }.sortedBy { (u, _) ->
+            val l = u.lowercase()
+            when {
+                l.contains("hubcloud.") || l.contains("gofile.") || l.contains("streamtape.") -> 0
+                l.contains("hubdrive.") || l.contains("gdflix.") || l.contains("pixeldrain.") || l.contains("voe.") -> 1
+                else -> 2
+            }
+        }
 
-        Log.d("10xFlix", "Total discovered hosts: ${resolvedHosts.size} -> ${resolvedHosts.map { it.substringAfter("://").substringBefore("/") }.distinct()}")
+        Log.d("10xFlix", "Total discovered hosts: ${resolvedHosts.size} -> ${resolvedHosts.map { it.first.substringAfter("://").substringBefore("/") }.distinct()}")
+
+        val seenUrls = java.util.Collections.synchronizedSet(HashSet<String>())
+        val dedupCallback: (ExtractorLink) -> Unit = { link ->
+            if (link.url.isNotBlank() && seenUrls.add(link.url)) {
+                callback.invoke(link)
+            }
+        }
 
         val results = coroutineScope {
-            resolvedHosts.map { hostUrl ->
+            resolvedHosts.map { (hostUrl, refererUrl) ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
                             val hostDomain = hostUrl.substringAfter("://").substringBefore("/")
-                            val ok = loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                            val ok = loadExtractor(hostUrl, refererUrl, subtitleCallback, dedupCallback)
                             if (ok) {
                                 Log.d("10xFlix", "loadExtractor OK for $hostDomain")
                                 true
-                            } else if (hostUrl.substringBefore("?").let {
-                                    it.endsWith(".mp4", true) || it.endsWith(".mkv", true) || it.endsWith(".m3u8", true)
-                                }) {
-                                val linkType = if (hostUrl.substringBefore("?").endsWith(".m3u8", true)) {
-                                    ExtractorLinkType.M3U8
-                                } else {
-                                    ExtractorLinkType.VIDEO
-                                }
-                                callback.invoke(
-                                    newExtractorLink(
-                                        source = hostDomain,
-                                        name = "$name ($hostDomain)",
-                                        url = hostUrl,
-                                        type = linkType
-                                    ) {
-                                        this.referer = "$mainUrl/"
-                                    }
-                                )
-                                Log.d("10xFlix", "Direct media fallback OK for $hostDomain")
-                                true
                             } else {
-                                Log.d("10xFlix", "loadExtractor returned false for $hostDomain")
-                                false
+                                val directType = detectDirectMediaType(hostUrl)
+                                if (directType != null) {
+                                    dedupCallback.invoke(
+                                        newExtractorLink(
+                                            source = hostDomain,
+                                            name = "$name ($hostDomain)",
+                                            url = hostUrl,
+                                            type = directType
+                                        ) {
+                                            this.referer = refererUrl
+                                        }
+                                    )
+                                    Log.d("10xFlix", "Direct media fallback OK for $hostDomain ($directType)")
+                                    true
+                                } else {
+                                    Log.d("10xFlix", "loadExtractor returned false for $hostDomain")
+                                    false
+                                }
                             }
                         }.getOrDefault(false)
                     } ?: false
@@ -326,6 +336,23 @@ class TenXFlixProvider : MainAPI() {
         }
 
         return results.any { it }
+    }
+
+    private fun detectDirectMediaType(url: String): ExtractorLinkType? {
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
+        val path = url.substringBefore("?").substringBefore("#").lowercase()
+        val query = url.substringAfter("?", "").substringBefore("#").lowercase()
+        return when {
+            path.endsWith(".m3u8") || query.contains("format=m3u8") || query.contains("mime=application/x-mpegurl") ->
+                ExtractorLinkType.M3U8
+            path.endsWith(".mpd") || query.contains("format=mpd") || query.contains("mime=application/dash+xml") ->
+                ExtractorLinkType.DASH
+            path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".webm") ||
+                Regex("""(?:^|&)(?:filename|file|name)=[^&]*\.(?:mp4|mkv|webm)\b""").containsMatchIn(query) ||
+                query.contains("mime=video/") ->
+                ExtractorLinkType.VIDEO
+            else -> null
+        }
     }
 
     private suspend fun unlockMobileJsr(viewUrl: String, referer: String): List<String> {
@@ -345,8 +372,12 @@ class TenXFlixProvider : MainAPI() {
             val href = a.attr("href").trim()
             val lower = href.lowercase()
             if (lower.contains("mobilejsr.") || lower.contains("google.com") ||
-                lower.contains("t.me/") || lower.contains("is.gd/") ||
-                lower.contains("favicon.cc") || lower.contains("w3.org")
+                lower.contains("t.me/") || lower.contains("telegram.") ||
+                lower.contains("is.gd/") || lower.contains("favicon.cc") ||
+                lower.contains("w3.org") || lower.contains("facebook.") ||
+                lower.contains("twitter.") || lower.contains("instagram.") ||
+                lower.contains("whatsapp.") || lower.contains("cdnjs.") ||
+                lower.contains("bootstrapcdn.")
             ) {
                 null
             } else {

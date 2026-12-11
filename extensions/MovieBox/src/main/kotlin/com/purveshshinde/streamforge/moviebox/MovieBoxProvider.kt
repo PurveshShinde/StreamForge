@@ -102,9 +102,30 @@ class MovieBoxProvider : MainAPI() {
                 ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
             val root = resolveNuxt(arr, 0, 0) as? JSONObject
                 ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+            val ops = extractOperatingListFromNuxt(root)
+                ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
             val collected = mutableListOf<SearchResponse>()
-            collectSubjectsFromNuxt(root, collected)
+            for (i in 0 until ops.length()) {
+                val op = ops.optJSONObject(i) ?: continue
+                val bannerItems = op.optJSONObject("banner")?.optJSONArray("items")
+                if (bannerItems != null) {
+                    for (j in 0 until bannerItems.length()) {
+                        bannerItems.optJSONObject(j)?.toSearchResponse(requirePoster = true)?.let { collected.add(it) }
+                    }
+                }
+                val subjects = op.optJSONArray("subjects")
+                if (subjects != null) {
+                    for (j in 0 until subjects.length()) {
+                        val sub = subjects.optJSONObject(j) ?: continue
+                        val st = sub.optInt("subjectType", 1)
+                        val genre = sub.optString("genre")
+                        if ((st != 1 && st != 2) || EXCLUDED_GENRE_REGEX.containsMatchIn(genre)) continue
+                        sub.toSearchResponse(requirePoster = true)?.let { collected.add(it) }
+                    }
+                }
+            }
             val items = collected.distinctBy { it.url }
+            Log.d("MovieBox", "midnight page=$page ops=${ops.length()} collected=${items.size}")
             return newHomePageResponse(HomePageList(request.name, items), hasNext = items.size >= 15)
         }
 
@@ -248,6 +269,23 @@ class MovieBoxProvider : MainAPI() {
             }
         }
 
+        val recommendations = withTimeoutOrNull(4_000L) {
+            runCatching {
+                val recText = app.get(
+                    "$mainUrl/wefeed-h5api-bff/subject/detail-rec?subjectId=$subjectId&page=0&perPage=12",
+                    headers = apiHeaders(url)
+                ).text
+                val recItems = JSONObject(recText).optJSONObject("data")?.optJSONArray("items")
+                    ?: return@runCatching emptyList()
+                (0 until recItems.length()).mapNotNull { idx ->
+                    recItems.optJSONObject(idx)?.toSearchResponse()
+                }.distinctBy { it.url }.filter { it.url != url }
+            }.getOrElse { e ->
+                Log.d("MovieBox", "detail-rec failed for subjectId=$subjectId: ${e.message}")
+                emptyList()
+            }
+        } ?: emptyList()
+
         val isTv = subjectType == 2 || subjectType == 7
         return if (isTv) {
             val seasons = dataObj.optJSONObject("resource")?.optJSONArray("seasons") ?: JSONArray()
@@ -279,6 +317,7 @@ class MovieBoxProvider : MainAPI() {
                 this.tags = genres
                 this.score = Score.from10(rating)
                 this.actors = actors
+                this.recommendations = recommendations
             }
         } else {
             val moviePayload = JSONObject().apply {
@@ -294,6 +333,7 @@ class MovieBoxProvider : MainAPI() {
                 this.tags = genres
                 this.score = Score.from10(rating)
                 this.actors = actors
+                this.recommendations = recommendations
             }
         }
     }
@@ -406,13 +446,28 @@ class MovieBoxProvider : MainAPI() {
         return results.any { it }
     }
 
-    private fun JSONObject.toSearchResponse(): SearchResponse? {
-        val subjectId = optString("subjectId").trim().ifEmpty { return null }
-        val detailPath = optString("detailPath").trim().ifEmpty { "item" }
-        val title = optString("title").trim().ifEmpty { return null }
-        val subjectType = optInt("subjectType", 1)
+    private fun JSONObject.toSearchResponse(requirePoster: Boolean = false): SearchResponse? {
+        val nestedSubject = optJSONObject("subject")
+        val subjectId = optString("subjectId").trim()
+            .ifEmpty { nestedSubject?.optString("subjectId")?.trim().orEmpty() }
+            .ifEmpty { return null }
+        val title = optString("title").trim()
+            .ifEmpty { nestedSubject?.optString("title")?.trim().orEmpty() }
+            .ifEmpty { return null }
+        val subjectType = optInt("subjectType", nestedSubject?.optInt("subjectType", 1) ?: 1)
+        if (subjectType != 1 && subjectType != 2 && subjectType != 7) return null
+
         val poster = optJSONObject("cover")?.optString("url")?.trim()?.ifEmpty { null }
-        val rating = optString("imdbRatingValue").trim().ifEmpty { null }
+            ?: optJSONObject("image")?.optString("url")?.trim()?.ifEmpty { null }
+            ?: nestedSubject?.optJSONObject("cover")?.optString("url")?.trim()?.ifEmpty { null }
+        if (requirePoster && poster.isNullOrBlank()) return null
+
+        val detailPath = optString("detailPath").trim()
+            .ifEmpty { nestedSubject?.optString("detailPath")?.trim().orEmpty() }
+            .ifEmpty { "item" }
+        val rating = optString("imdbRatingValue").trim()
+            .ifEmpty { nestedSubject?.optString("imdbRatingValue")?.trim().orEmpty() }
+            .ifEmpty { null }
         val url = "$mainUrl/detail/$detailPath?id=$subjectId"
         val isTv = subjectType == 2 || subjectType == 7
 
@@ -461,22 +516,14 @@ class MovieBoxProvider : MainAPI() {
         }
     }
 
-    private fun collectSubjectsFromNuxt(node: Any?, out: MutableList<SearchResponse>) {
-        when (node) {
-            is JSONObject -> {
-                if (node.has("subjectId") && node.has("title")) {
-                    node.toSearchResponse()?.let { out.add(it) }
-                } else {
-                    for (key in node.keys()) {
-                        collectSubjectsFromNuxt(node.opt(key), out)
-                    }
-                }
-            }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    collectSubjectsFromNuxt(node.opt(i), out)
-                }
+    private fun extractOperatingListFromNuxt(root: JSONObject): JSONArray? {
+        val dataObj = root.optJSONObject("data")
+        if (dataObj != null) {
+            for (key in dataObj.keys()) {
+                val ops = dataObj.optJSONObject(key)?.optJSONObject("data")?.optJSONArray("operatingList")
+                if (ops != null && ops.length() > 0) return ops
             }
         }
+        return root.optJSONObject("state")?.optJSONObject("\$sresData")?.optJSONArray("operatingList")
     }
 }

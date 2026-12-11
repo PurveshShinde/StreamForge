@@ -259,52 +259,21 @@ class NetMirrorProvider : MainAPI() {
         if (cfg != null) {
             tmdbId = cfg.attr("data-tmdbid").trim().toIntOrNull() ?: 0
             imdbId = cfg.attr("data-imdb").trim().takeIf { it.startsWith("tt") }
-            val embedsRaw = cfg.attr("data-embeds").trim()
-            if (embedsRaw.isNotEmpty() && tmdbId > 0) {
-                runCatching {
-                    val arr = JSONArray(embedsRaw)
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val srvNum = item.optInt("n", i + 1)
-                        val tag = item.optString("tag").trim()
-                        val tmpl = if (type == "series") {
-                            item.optString("t").ifBlank { item.optString("m") }
-                        } else {
-                            item.optString("m").ifBlank { item.optString("t") }
-                        }
-                        if (tmpl.isBlank()) continue
-                        val resolved = tmpl
-                            .replace("{tmdb}", tmdbId.toString())
-                            .replace("{se}", season.toString())
-                            .replace("{ep}", episode.toString())
-                        val srvLabel = if (tag.isNotBlank()) "Server $srvNum ($tag)" else "Server $srvNum"
-                        discoveredEmbeds.add(srvLabel to resolved)
-                    }
-                }
+            if (tmdbId > 0) {
+                discoveredEmbeds.addAll(parsePlayerConfigEmbeds(cfg, tmdbId, type, season, episode))
             }
             Log.d("NetMirror", "Player config tmdbId=$tmdbId imdb=$imdbId embeds=${discoveredEmbeds.size}")
+        } else if (playUrl.startsWith("http")) {
+            Log.d("NetMirror", "Player config missing on playUrl")
         }
 
-        // Fallback TMDB lookup if player page didn't provide tmdbId
+        // Fallback TMDB lookup ONLY when #player-config did not provide a valid data-tmdbid
         if (tmdbId <= 0) {
-            val encodedTitle = URLEncoder.encode(title, "UTF-8")
-            val yearParam = if (year > 1900) {
-                if (tmdbType == "tv") "&first_air_date_year=$year" else "&year=$year"
-            } else ""
-            val tmdbSearchJson = withTimeoutOrNull(8_000L) {
-                runCatching {
-                    app.get(
-                        "$TMDB_API/search/$tmdbType?api_key=$TMDB_KEY&query=$encodedTitle$yearParam",
-                        headers = mapOf("User-Agent" to USER_AGENT)
-                    ).text
-                }.getOrNull()
-            }
-            tmdbId = runCatching {
-                JSONObject(tmdbSearchJson ?: "{}").optJSONArray("results")?.optJSONObject(0)?.optInt("id", 0) ?: 0
-            }.getOrDefault(0)
+            tmdbId = resolveTmdbIdFallback(title, year, tmdbType, imdbId)
+            Log.d("NetMirror", "Fallback TMDB lookup -> tmdbId=$tmdbId for title=$title")
         }
 
-        // If we had no playUrl earlier but now have tmdbId, fetch /watch-tmdb/{tmdbId} for its data-embeds menu
+        // If we had no playUrl earlier (or no embeds yet) and now have tmdbId, fetch /watch-tmdb/{tmdbId}
         if (discoveredEmbeds.isEmpty() && tmdbId > 0) {
             val tmdbWatchUrl = if (type == "series") {
                 "$mainUrl/watch-tmdb/$tmdbId?type=tv&se=$season&ep=$episode"
@@ -314,34 +283,15 @@ class NetMirrorProvider : MainAPI() {
             val watchDoc = withTimeoutOrNull(8_000L) {
                 runCatching {
                     app.get(tmdbWatchUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).document
-                }.getOrNull()
+                }.getOrElse { e ->
+                    Log.d("NetMirror", "watch-tmdb fetch failed for tmdbId=$tmdbId: ${e.message}")
+                    null
+                }
             }
             val wCfg = watchDoc?.selectFirst("#player-config")
             if (wCfg != null) {
                 if (imdbId == null) imdbId = wCfg.attr("data-imdb").trim().takeIf { it.startsWith("tt") }
-                val embedsRaw = wCfg.attr("data-embeds").trim()
-                if (embedsRaw.isNotEmpty()) {
-                    runCatching {
-                        val arr = JSONArray(embedsRaw)
-                        for (i in 0 until arr.length()) {
-                            val item = arr.optJSONObject(i) ?: continue
-                            val srvNum = item.optInt("n", i + 1)
-                            val tag = item.optString("tag").trim()
-                            val tmpl = if (type == "series") {
-                                item.optString("t").ifBlank { item.optString("m") }
-                            } else {
-                                item.optString("m").ifBlank { item.optString("t") }
-                            }
-                            if (tmpl.isBlank()) continue
-                            val resolved = tmpl
-                                .replace("{tmdb}", tmdbId.toString())
-                                .replace("{se}", season.toString())
-                                .replace("{ep}", episode.toString())
-                            val srvLabel = if (tag.isNotBlank()) "Server $srvNum ($tag)" else "Server $srvNum"
-                            discoveredEmbeds.add(srvLabel to resolved)
-                        }
-                    }
-                }
+                discoveredEmbeds.addAll(parsePlayerConfigEmbeds(wCfg, tmdbId, type, season, episode))
                 Log.d("NetMirror", "watch-tmdb discovered embeds=${discoveredEmbeds.size}")
             }
         }
@@ -394,8 +344,14 @@ class NetMirrorProvider : MainAPI() {
                             apiUrl,
                             headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://playapi.cyou/")
                         ).text
-                    }.getOrNull()
-                } ?: return@async false
+                    }.getOrElse { e ->
+                        Log.d("NetMirror", "StayAwayX failed for tmdbId=$tmdbId: ${e.message}")
+                        null
+                    }
+                } ?: run {
+                    Log.d("NetMirror", "StayAwayX timed out or returned null for tmdbId=$tmdbId")
+                    return@async false
+                }
 
                 val root = runCatching { JSONObject(streamJson) }.getOrNull() ?: return@async false
                 if (imdbId == null) imdbId = root.optString("imdbId").takeIf { it.startsWith("tt") }
@@ -471,6 +427,147 @@ class NetMirrorProvider : MainAPI() {
                 subtitleCallback.invoke(newSubtitleFile(lang, u))
             }
         }
+    }
+
+    private fun parsePlayerConfigEmbeds(
+        cfg: Element,
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int
+    ): List<Pair<String, String>> {
+        val embedsRaw = cfg.attr("data-embeds").trim()
+        if (embedsRaw.isEmpty() || tmdbId <= 0) return emptyList()
+        return runCatching {
+            val arr = JSONArray(embedsRaw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val srvNum = item.optInt("n", i + 1)
+                    val tag = item.optString("tag").trim()
+                    val tmpl = if (type == "series") {
+                        item.optString("t").ifBlank { item.optString("m") }
+                    } else {
+                        item.optString("m").ifBlank { item.optString("t") }
+                    }
+                    if (tmpl.isBlank()) continue
+                    val resolved = tmpl
+                        .replace("{tmdb}", tmdbId.toString())
+                        .replace("{se}", season.toString())
+                        .replace("{ep}", episode.toString())
+                    val srvLabel = if (tag.isNotBlank()) "Server $srvNum ($tag)" else "Server $srvNum"
+                    add(srvLabel to resolved)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun resolveTmdbIdFallback(
+        title: String,
+        year: Int,
+        tmdbType: String,
+        imdbId: String?
+    ): Int {
+        if (!imdbId.isNullOrBlank()) {
+            val findId = withTimeoutOrNull(6_000L) {
+                runCatching {
+                    val txt = app.get(
+                        "$TMDB_API/find/$imdbId?api_key=$TMDB_KEY&external_source=imdb_id",
+                        headers = mapOf("User-Agent" to USER_AGENT)
+                    ).text
+                    val root = JSONObject(txt)
+                    val arrKey = if (tmdbType == "tv") "tv_results" else "movie_results"
+                    root.optJSONArray(arrKey)?.optJSONObject(0)?.optInt("id", 0) ?: 0
+                }.getOrDefault(0)
+            } ?: 0
+            if (findId > 0) return findId
+        }
+
+        val normalizedTitle = title
+            .replace(Regex("""\[[^\]]*]|\([^)]*\)"""), " ")
+            .replace(Regex("""[':,\-–—]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val queries = listOf(title.trim(), normalizedTitle).filter { it.isNotEmpty() }.distinct()
+
+        for (q in queries) {
+            val encoded = URLEncoder.encode(q, "UTF-8")
+            if (year > 1900) {
+                val yearParam = if (tmdbType == "tv") "&first_air_date_year=$year" else "&year=$year"
+                val idWithYear = queryAndPickBestTmdb(tmdbType, "$encoded$yearParam", q, year)
+                if (idWithYear > 0) return idWithYear
+            }
+            val idNoYear = queryAndPickBestTmdb(tmdbType, encoded, q, year)
+            if (idNoYear > 0) return idNoYear
+        }
+        return 0
+    }
+
+    private suspend fun queryAndPickBestTmdb(
+        tmdbType: String,
+        encodedQueryAndParams: String,
+        targetTitle: String,
+        targetYear: Int
+    ): Int {
+        val jsonText = withTimeoutOrNull(8_000L) {
+            runCatching {
+                app.get(
+                    "$TMDB_API/search/$tmdbType?api_key=$TMDB_KEY&query=$encodedQueryAndParams",
+                    headers = mapOf("User-Agent" to USER_AGENT)
+                ).text
+            }.getOrNull()
+        } ?: return 0
+        val results = runCatching { JSONObject(jsonText).optJSONArray("results") }.getOrNull() ?: return 0
+        if (results.length() == 0) return 0
+
+        fun normTokens(s: String): Set<String> = s.lowercase()
+            .replace(Regex("""[':,\-–—]"""), " ")
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length >= 2 }
+            .toSet()
+
+        val targetTokens = normTokens(targetTitle)
+        val targetNorm = targetTokens.joinToString(" ")
+        if (targetTokens.isEmpty()) return 0
+
+        var bestId = 0
+        var bestScore = 0.0
+        for (i in 0 until minOf(results.length(), 10)) {
+            val item = results.optJSONObject(i) ?: continue
+            val candId = item.optInt("id", 0)
+            if (candId <= 0) continue
+            val candTitles = listOf(
+                item.optString(if (tmdbType == "tv") "name" else "title"),
+                item.optString(if (tmdbType == "tv") "original_name" else "original_title")
+            ).filter { it.isNotBlank() }
+
+            var titleSim = 0.0
+            for (ct in candTitles) {
+                val candTokens = normTokens(ct)
+                if (candTokens.isEmpty()) continue
+                val overlap = targetTokens.intersect(candTokens).size.toDouble()
+                val union = targetTokens.union(candTokens).size.toDouble()
+                var sim = overlap / union
+                if (candTokens.joinToString(" ") == targetNorm) sim += 0.5
+                if (sim > titleSim) titleSim = sim
+            }
+            if (titleSim < 0.45) continue
+
+            val dateStr = item.optString(if (tmdbType == "tv") "first_air_date" else "release_date")
+            val candYear = dateStr.take(4).toIntOrNull()
+            val yearBonus = when {
+                targetYear <= 1900 || candYear == null -> 0.0
+                candYear == targetYear -> 0.25
+                kotlin.math.abs(candYear - targetYear) <= 1 -> 0.10
+                else -> -0.15
+            }
+            val totalScore = titleSim + yearBonus
+            if (totalScore > bestScore) {
+                bestScore = totalScore
+                bestId = candId
+            }
+        }
+        return bestId
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {

@@ -63,12 +63,7 @@ class VegaMoviesProvider : MainAPI() {
         "malayalam/" to "Malayalam",
         "kannada/" to "Kannada",
         "punjabi/" to "Punjabi",
-        "marathi/" to "Marathi",
-        "vegamovies.html" to "Vegamovies",
-        "hdhub4u.html" to "Hdhub4u",
-        "filmyzilla.html" to "Filmyzilla",
-        "mp4moviez.html" to "Mp4moviez",
-        "filmyfly.html" to "Filmyfly"
+        "marathi/" to "Marathi"
     )
 
     private val cfKiller by lazy { CloudflareKiller() }
@@ -82,7 +77,7 @@ class VegaMoviesProvider : MainAPI() {
         private val OUT_PHP_REGEX = Regex("""[?&]link=([^&]+)""")
         private val ONCLICK_URL_REGEX = Regex("""(?:window\.open|location\.href)\s*(?:\(|=)\s*['"]([^'"]+)['"]""")
         private val EXCLUDED_CAROUSEL_REGEX = Regex("""\b(?:Documentary|Reality[\s-]*TV|Talk[\s-]*Show)\b""", RegexOption.IGNORE_CASE)
-        private val FASTDL_LINK_REGEX = Regex("""dl\.php\?link=(https?://[^"'&\s<>]+)""")
+        private val FASTDL_LINK_REGEX = Regex("""dl\.php\?link=([^"'\s<>]+)""")
         private val VCLOUD_ATOB_REGEX = Regex("""var\s+url\s*=\s*atob\(atob\(['"]([A-Za-z0-9+/=]+)['"]\)\)""")
         private val SEASON_NUM_REGEX = Regex("""Season\s*(\d{1,2})|\bS(\d{1,2})\b""", RegexOption.IGNORE_CASE)
         private val EP_NUM_REGEX = Regex("""\bE(?:P)?\s*(\d{1,3})\b|Episode\s*(\d{1,3})""", RegexOption.IGNORE_CASE)
@@ -98,19 +93,25 @@ class VegaMoviesProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
-        val url = if (page <= 1 || request.data.endsWith(".html")) base else "${base}page/$page/"
-        val doc = app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
+        val url = if (page <= 1) base else "${base}page/$page/"
+        val doc = withTimeoutOrNull(8_000L) {
+            runCatching {
+                app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
+            }.getOrElse { e ->
+                Log.d("VegaMovies", "getMainPage failed for ${request.data}: ${e.message}")
+                null
+            }
+        }
+        if (doc == null) {
+            Log.d("VegaMovies", "getMainPage timeout/null for category=${request.data} page=$page")
+            return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+        }
         doc.select("aside, .sidebar, .widget, footer").remove()
         var items = doc.select("article.short").mapNotNull { it.toSearchResponse() }
-        if (items.isEmpty() && request.data.endsWith(".html") && page <= 1) {
-            val fallbackDoc = app.get("$mainUrl/", headers = baseHeaders(), interceptor = cfKiller).document
-            fallbackDoc.select("aside, .sidebar, .widget, footer").remove()
-            items = fallbackDoc.select("article.short").mapNotNull { it.toSearchResponse() }
-        }
         if (request.data.isEmpty()) {
             items = items.filterNot { EXCLUDED_CAROUSEL_REGEX.containsMatchIn(it.name) }
         }
-        val hasNext = !request.data.endsWith(".html") && doc.selectFirst("a[href*=page/${page + 1}]") != null
+        val hasNext = doc.selectFirst("a[href*=page/${page + 1}]") != null
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
 
@@ -448,10 +449,23 @@ class VegaMoviesProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val html = app.get(url, headers = baseHeaders("https://link.neodrive.pro/")).text
-        val directUrls = FASTDL_LINK_REGEX.findAll(html)
-            .map { it.groupValues[1] }
-            .distinct()
-            .toList()
+        val doc = org.jsoup.Jsoup.parse(html, url)
+        val fromDom = doc.select("a[href*=dl.php]").mapNotNull { a ->
+            val href = a.attr("href")
+            val rawLink = Regex("""[?&]link=([^&]+)""").find(href)?.groupValues?.get(1) ?: return@mapNotNull null
+            val decoded = if (rawLink.contains("%3A%2F%2F", true) || rawLink.contains("%2F", true)) {
+                runCatching { URLDecoder.decode(rawLink, "UTF-8") }.getOrDefault(rawLink)
+            } else rawLink
+            decoded.trim().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        }
+        val fromRegex = FASTDL_LINK_REGEX.findAll(html).mapNotNull { m ->
+            val raw = m.groupValues[1].replace("&amp;", "&").trim()
+            val decoded = if (raw.contains("%3A%2F%2F", true) || raw.contains("%2F", true)) {
+                runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+            } else raw
+            decoded.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        }.toList()
+        val directUrls = (fromDom + fromRegex).distinct()
         if (directUrls.isEmpty()) return false
         val q = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
         directUrls.forEachIndexed { idx, streamUrl ->
@@ -518,14 +532,35 @@ class VegaMoviesProvider : MainAPI() {
                 }
                 lower.contains("pixeldrain.") -> {
                     val pdId = Regex("""/u/([A-Za-z0-9]+)""").find(href)?.groupValues?.get(1)
+                    var pdEmitted = false
                     if (pdId != null) {
-                        val directPd = "https://pixeldrain.dev/api/file/$pdId?download"
-                        callback.invoke(
-                            newExtractorLink("Pixeldrain", "Pixeldrain$qTag", directPd, ExtractorLinkType.VIDEO) {
-                                this.referer = ""
-                                this.quality = q
-                            }
-                        )
+                        val pdHost = runCatching {
+                            val u = java.net.URI(href)
+                            "${u.scheme}://${u.authority}"
+                        }.getOrDefault("https://pixeldrain.com")
+                        val apiUrl = "$pdHost/api/file/$pdId"
+                        val okRange = runCatching {
+                            val resp = app.get(
+                                apiUrl,
+                                headers = mapOf("User-Agent" to USER_AGENT, "Range" to "bytes=0-15")
+                            )
+                            val ct = resp.headers["Content-Type"].orEmpty().lowercase()
+                            (resp.code == 200 || resp.code == 206) &&
+                                !ct.startsWith("application/json") &&
+                                !ct.startsWith("text/html")
+                        }.getOrDefault(false)
+                        if (okRange) {
+                            callback.invoke(
+                                newExtractorLink("Pixeldrain", "Pixeldrain$qTag", apiUrl, ExtractorLinkType.VIDEO) {
+                                    this.referer = ""
+                                    this.quality = q
+                                }
+                            )
+                            pdEmitted = true
+                            emitted = true
+                        }
+                    }
+                    if (!pdEmitted && loadExtractor(href, targetUrl, subtitleCallback, callback)) {
                         emitted = true
                     }
                 }
@@ -619,11 +654,22 @@ class VegaMoviesProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val html = app.get(streamPhpUrl, headers = baseHeaders(referer)).text
-        val mediaUrls = Regex("""https?://[^'"\s<>]+\.(?:mkv|mp4|m3u8)(?:\?[^'"\s<>]*)?""", RegexOption.IGNORE_CASE)
-            .findAll(html)
-            .map { it.value.replace("\\/", "/") }
-            .distinct()
+        val doc = org.jsoup.Jsoup.parse(html, streamPhpUrl)
+        val fromDom = doc.select("video source[src], video[src]").mapNotNull { el ->
+            normalizeServerUrl(el.attr("src"), streamPhpUrl)
+        }
+        val unescaped = html.replace("\\/", "/")
+        val fromExtRegex = Regex("""https?://[^'"\s<>]+\.(?:mkv|mp4|m3u8)(?:\?[^'"\s<>]*)?""", RegexOption.IGNORE_CASE)
+            .findAll(unescaped)
+            .map { it.value }
             .toList()
+        val fromPlayerProp = Regex("""(?:file|src)\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            .findAll(unescaped)
+            .mapNotNull { m ->
+                val candidate = normalizeServerUrl(m.groupValues[1], streamPhpUrl) ?: return@mapNotNull null
+                if (isNavOrJunkUrl(candidate) || candidate.substringBefore("?").endsWith(".html", true)) null else candidate
+            }.toList()
+        val mediaUrls = (fromDom + fromExtRegex + fromPlayerProp).distinct()
         Log.d("VegaMovies", "stream.php ${streamPhpUrl.substringBefore("?")} -> ${mediaUrls.size} direct media URLs")
         if (mediaUrls.isEmpty()) return false
         mediaUrls.forEachIndexed { idx, mediaUrl ->
@@ -650,11 +696,13 @@ class VegaMoviesProvider : MainAPI() {
         referer: String
     ): List<Pair<String, String>> {
         val js = app.get(playerJsUrl, headers = baseHeaders(referer)).text
-        val tmplRegex = Regex("""(\w+)=>`([^`]+)`""")
+        val tmplRegex = Regex("""(?:\(?\s*(\w+)\s*\)?\s*=>\s*`([^`]+)`|function\s*\(\s*(\w+)\s*\)\s*\{\s*return\s*['"`]([^'"`]+)['"`]\s*\})""")
         val urls = tmplRegex.findAll(js).mapIndexedNotNull { idx, m ->
-            val param = m.groupValues[1]
-            val url = m.groupValues[2].replace("\${$param}", videoId)
-            if (url.startsWith("http")) url to "Server ${idx + 1}" else null
+            val param = m.groupValues[1].ifEmpty { m.groupValues[3] }
+            val tmpl = m.groupValues[2].ifEmpty { m.groupValues[4] }
+            val rawUrl = tmpl.replace("\${$param}", videoId)
+            val normalized = normalizeServerUrl(rawUrl, playerJsUrl)
+            if (normalized != null) normalized to "Server ${idx + 1}" else null
         }.toList()
         Log.d("VegaMovies", "player.js discovered ${urls.size} servers for videoId=$videoId")
         return urls
