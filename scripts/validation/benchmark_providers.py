@@ -202,12 +202,10 @@ def verify_playback(provider):
 
 PROVIDERS = [
     ("Streamex", check_streamex),
-    ("10xFlix", check_10xflix),
     ("MovieBox", check_moviebox),
     ("Novafork", check_tmdb),
     ("CineStream", check_cinestream),
     ("NetMirror", check_netmirror),
-    ("VegaMovies", check_vegamovies),
 ]
 
 
