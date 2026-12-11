@@ -13,23 +13,25 @@ import android.util.TypedValue
  */
 internal object SettingsTheme {
 
-    // ── Color palette ────────────────────────────────────────
-    val BG_DARK        = Color.parseColor("#080D1A")
-    val BG_CARD        = Color.parseColor("#0F172A")
-    val ACCENT_START   = Color.parseColor("#0EA5E9")
-    val ACCENT_END     = Color.parseColor("#6366F1")
-    val TEXT_PRIMARY   = Color.parseColor("#F8FAFC")
-    val TEXT_SECONDARY = Color.parseColor("#94A3B8")
-    val SWITCH_ON      = Color.parseColor("#0EA5E9")
-    val SWITCH_OFF     = Color.parseColor("#334155")
-    val DIVIDER_COLOR  = Color.parseColor("#1E293B")
-    val DANGER_COLOR   = Color.parseColor("#F43F5E")
+    // ── Minimalistic Zinc-Obsidian Palette ───────────────────
+    val BG_DARK        = Color.parseColor("#09090B")
+    val BG_CARD        = Color.parseColor("#111114")
+    val BORDER_SUBTLE  = Color.parseColor("#27272A")
+    val ACCENT_START   = Color.parseColor("#10B981")
+    val ACCENT_END     = Color.parseColor("#10B981")
+    val TEXT_PRIMARY   = Color.parseColor("#FAFAFA")
+    val TEXT_SECONDARY = Color.parseColor("#A1A1AA")
+    val SWITCH_ON      = Color.parseColor("#10B981")
+    val SWITCH_OFF     = Color.parseColor("#27272A")
+    val DIVIDER_COLOR  = Color.parseColor("#1F1F23")
+    val DANGER_COLOR   = Color.parseColor("#EF4444")
 
     // ── Drawable factories ───────────────────────────────────
 
-    fun roundRect(color: Int, radius: Float) = GradientDrawable().apply {
+    fun roundRect(color: Int, radius: Float, strokeColor: Int? = null) = GradientDrawable().apply {
         cornerRadius = radius
         setColor(color)
+        if (strokeColor != null) setStroke(1, strokeColor)
     }
 
     fun colorDrawable(color: Int) = ColorDrawable(color)
@@ -37,12 +39,12 @@ internal object SettingsTheme {
     fun stateDrawable(context: Context) = StateListDrawable().apply {
         addState(
             intArrayOf(android.R.attr.state_pressed),
-            GradientDrawable().apply { setColor(Color.parseColor("#1E293B")) }
+            GradientDrawable().apply { setColor(Color.parseColor("#18181B")) }
         )
         addState(
             intArrayOf(android.R.attr.state_focused),
             GradientDrawable().apply {
-                setColor(Color.parseColor("#1E293B"))
+                setColor(Color.parseColor("#18181B"))
                 setStroke(2, ACCENT_START)
             }
         )

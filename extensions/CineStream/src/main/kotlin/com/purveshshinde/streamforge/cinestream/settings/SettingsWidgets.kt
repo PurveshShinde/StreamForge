@@ -81,10 +81,12 @@ internal object SettingsWidgets {
     // ── Accent bar (left colour strip used in card headers) ──
 
     fun accentBar(context: Context, top: Int, bottom: Int) = View(context).apply {
-        layoutParams = LinearLayout.LayoutParams(3.dp(context), 18.dp(context))
-            .also { it.marginEnd = 12.dp(context) }
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
-            .apply { cornerRadius = 99f }
+        layoutParams = LinearLayout.LayoutParams(2.dp(context), 14.dp(context))
+            .also { it.marginEnd = 10.dp(context) }
+        background = GradientDrawable().apply {
+            cornerRadius = 99f
+            setColor(top)
+        }
     }
 
     // ── Danger pill shortcut ─────────────────────────────────
@@ -123,11 +125,11 @@ internal object SettingsWidgets {
 
     fun cardContainer(context: Context) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        val m = 16.dp(context)
+        val m = 12.dp(context)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).also { it.setMargins(m, 0, m, m) }
-        background = SettingsTheme.roundRect(SettingsTheme.BG_CARD, 16f.dp(context))
-        elevation = 4f
+        ).also { it.setMargins(m, 0, m, 10.dp(context)) }
+        background = SettingsTheme.roundRect(SettingsTheme.BG_CARD, 12f.dp(context), SettingsTheme.BORDER_SUBTLE)
+        elevation = 0f
     }
 }

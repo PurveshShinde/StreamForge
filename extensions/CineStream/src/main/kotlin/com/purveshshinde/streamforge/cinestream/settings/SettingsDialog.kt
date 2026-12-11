@@ -46,8 +46,8 @@ internal object SettingsDialog {
         })
 
         // Scraping settings card
-        layout.addView(buildCollapsibleCard(context, "⚙️  Scraping Settings",
-            accentA = Color.parseColor("#06B6D4"), accentB = Color.parseColor("#0891B2")) {
+        layout.addView(buildCollapsibleCard(context, "Scraping",
+            accentA = theme.ACCENT_START, accentB = theme.ACCENT_START) {
             addView(buildToggleRow(context, "Download Only Links",
                 "Only great for downloading (Not for Streaming)",
                 Settings.DOWNLOAD_ENABLE, false, pending))
@@ -64,8 +64,8 @@ internal object SettingsDialog {
         val onCatalogChanged: () -> Unit = {
             requireRestart = true
         }
-        layout.addView(buildCollapsibleCard(context, "📡  Active Catalogs",
-            accentA = Color.parseColor("#10B981"), accentB = Color.parseColor("#059669")) {
+        layout.addView(buildCollapsibleCard(context, "Catalogs",
+            accentA = theme.ACCENT_START, accentB = theme.ACCENT_START) {
             addView(buildToggleRow(context, "CineStream", "Cinemeta catalog",
                 Settings.PROVIDER_CINESTREAM, true, pending, onCatalogChanged))
             addView(SettingsWidgets.divider(context))
@@ -78,9 +78,6 @@ internal object SettingsDialog {
 
         // Stremio addons card
         layout.addView(buildStremioAddonsCard(context) { commit -> commitAddons = commit })
-
-        // Credits card
-        layout.addView(buildCreditsCard(context))
 
         scroll.addView(layout)
 
@@ -225,8 +222,8 @@ internal object SettingsDialog {
         pending: MutableMap<String, Any?>
     ): View {
         val theme = SettingsTheme
-        return buildCollapsibleCard(context, "🌐 Cloudflare Bypass", false,
-            accentA = Color.parseColor("#22C55E"), accentB = Color.parseColor("#16A34A")) {
+        return buildCollapsibleCard(context, "Cloudflare Bypass", false,
+            accentA = theme.ACCENT_START, accentB = theme.ACCENT_START) {
             val sites = Settings.getCloudflareBypassDomains()
 
             addView(TextView(context).apply {
@@ -877,107 +874,6 @@ internal object SettingsDialog {
                 SettingsWidgets.animateExpand(content, expanded) {
                     summary.text = if (addons.isEmpty()) "" else "${addons.size} addon${if (addons.size == 1) "" else "s"}"
                 }
-            }
-        })
-
-        card.addView(content)
-        SettingsWidgets.fadeInSlide(card)
-        return card
-    }
-
-    // =========================================================
-    //  CREDITS CARD
-    // =========================================================
-
-    private fun buildCreditsCard(context: Context): View {
-        val theme         = SettingsTheme
-        val CREDIT_ACCENT = Color.parseColor("#38BDF8")
-        val CREDIT_BG     = Color.parseColor("#0A1420")
-        val CREDIT_BORDER = Color.parseColor("#1A3040")
-
-        val contributors = listOf(
-            Triple("phisher98",     "For multi-source plugin inspiration", "github.com/phisher98"),
-            Triple("yogesh-hacker", "For providing reference",             "github.com/yogesh-hacker"),
-        )
-
-        val card = SettingsWidgets.cardContainer(context)
-
-        var expanded = false
-        val content  = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16.dp(context), 4.dp(context), 16.dp(context), 16.dp(context))
-            visibility  = View.GONE
-        }
-
-        content.addView(TextView(context).apply {
-            text = "Special thanks to these developers whose work served as reference and inspiration ❤️"
-            textSize = 12f; setTextColor(theme.TEXT_SECONDARY)
-            setPadding(4.dp(context), 4.dp(context), 4.dp(context), 14.dp(context))
-        })
-
-        contributors.forEachIndexed { i, (name, role, url) ->
-            if (i > 0) content.addView(SettingsWidgets.divider(context))
-            content.addView(LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(4.dp(context), 12.dp(context), 4.dp(context), 12.dp(context))
-                gravity     = Gravity.CENTER_VERTICAL
-
-                val size = 36.dp(context)
-                addView(TextView(context).apply {
-                    text = name.first().uppercaseChar().toString()
-                    textSize = 14f; setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(CREDIT_ACCENT); gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(size, size).also { it.marginEnd = 14.dp(context) }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(CREDIT_BG); setStroke(2, CREDIT_BORDER)
-                    }
-                })
-
-                val col = LinearLayout(context).apply {
-                    orientation  = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                col.addView(TextView(context).apply {
-                    text = name; textSize = 14f
-                    setTypeface(null, android.graphics.Typeface.BOLD); setTextColor(theme.TEXT_PRIMARY)
-                })
-                col.addView(TextView(context).apply {
-                    text = role; textSize = 11f; setTextColor(theme.TEXT_SECONDARY)
-                    setPadding(0, 2.dp(context), 0, 0)
-                })
-                addView(col)
-                addView(SettingsWidgets.pillBtn(context, "GitHub", CREDIT_ACCENT, CREDIT_BG, CREDIT_BORDER) {
-                    try {
-                        context.startActivity(android.content.Intent(
-                            android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://$url")))
-                    } catch (_: Exception) {
-                        Toast.makeText(context, url, Toast.LENGTH_SHORT).show()
-                    }
-                })
-            })
-        }
-
-        val chevron = TextView(context).apply { text = "▼"; textSize = 11f; setTextColor(theme.TEXT_SECONDARY) }
-
-        card.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(20.dp(context), 16.dp(context), 16.dp(context), 16.dp(context))
-            gravity     = Gravity.CENTER_VERTICAL
-            isClickable = true; isFocusable = true; isFocusableInTouchMode = false
-            background  = theme.stateDrawable(context)
-
-            addView(SettingsWidgets.accentBar(context, CREDIT_ACCENT, Color.parseColor("#0EA5E9")))
-            addView(TextView(context).apply {
-                text = "🙏  Credits & Thanks"; textSize = 12f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(theme.TEXT_SECONDARY); letterSpacing = 0.08f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(chevron)
-
-            setOnClickListener {
-                expanded = !expanded; chevron.text = if (expanded) "▲" else "▼"
-                SettingsWidgets.animateExpand(content, expanded)
             }
         })
 

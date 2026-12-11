@@ -30,7 +30,7 @@
             "PurveshShinde"
         ],
         "description": "One stop solution for Movies, Series, Anime, AsianDrama and Torrents",
-        "fileSize": 657435,
+        "fileSize": 655567,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "language": "en",
         "tvTypes": [
@@ -42,7 +42,7 @@
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/CineStream/cinestream_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-5cd934edfeeac2588089f36c6e1ae789732775200f42c5ffda47361f69af680a"
+        "fileHash": "sha256-0ea4ef554393be305c756297b706cceb75474ec1c52d3fa9836c10c5cfe4a45b"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
