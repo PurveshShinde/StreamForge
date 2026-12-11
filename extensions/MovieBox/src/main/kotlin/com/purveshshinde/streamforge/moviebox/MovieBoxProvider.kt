@@ -1,5 +1,6 @@
 package com.purveshshinde.streamforge.moviebox
 
+import android.util.Log
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.Episode
@@ -320,20 +321,46 @@ class MovieBoxProvider : MainAPI() {
                             "$mainUrl/wefeed-h5api-bff/subject/play?subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath",
                             headers = headers
                         ).text
-                        val streams = JSONObject(playText).optJSONObject("data")?.optJSONArray("streams")
-                        if (streams != null) {
-                            for (i in 0 until streams.length()) {
-                                val s = streams.optJSONObject(i) ?: continue
+                        val playData = JSONObject(playText).optJSONObject("data")
+                        val streams = playData?.optJSONArray("streams")
+                        val dashArr = playData?.optJSONArray("dash")
+                        val hlsArr = playData?.optJSONArray("hls")
+                        Log.d(
+                            "MovieBox",
+                            "play subjectId=$subjectId se=$se ep=$ep -> streams=${streams?.length() ?: 0}, dash=${dashArr?.length() ?: 0}, hls=${hlsArr?.length() ?: 0}"
+                        )
+                        val seenUrls = HashSet<String>()
+
+                        suspend fun emitArray(arr: JSONArray?, defaultType: ExtractorLinkType, defaultFmt: String) {
+                            if (arr == null) return
+                            for (i in 0 until arr.length()) {
+                                val s = arr.optJSONObject(i) ?: continue
                                 val streamUrl = s.optString("url").trim().ifEmpty { continue }
+                                if (!seenUrls.add(streamUrl)) continue
                                 val res = s.optString("resolutions").trim()
+                                val fmt = s.optString("format").trim().ifEmpty { defaultFmt }
+                                val codec = s.optString("codecName").trim().uppercase()
                                 val quality = getQualityFromName(if (res.isNotEmpty()) "${res}p" else "")
-                                val label = if (res.isNotEmpty()) "$name ${res}p" else name
+                                val linkType = when {
+                                    fmt.equals("DASH", true) || streamUrl.substringBefore("?").endsWith(".mpd", true) -> ExtractorLinkType.DASH
+                                    fmt.equals("HLS", true) || streamUrl.substringBefore("?").endsWith(".m3u8", true) -> ExtractorLinkType.M3U8
+                                    else -> defaultType
+                                }
+                                val tagParts = listOfNotNull(
+                                    fmt.takeIf { it.isNotEmpty() },
+                                    codec.takeIf { it.isNotEmpty() }
+                                ).joinToString("/")
+                                val label = buildString {
+                                    append(name)
+                                    if (res.isNotEmpty()) append(" ${res}p")
+                                    if (tagParts.isNotEmpty()) append(" [$tagParts]")
+                                }
                                 callback.invoke(
                                     newExtractorLink(
                                         source = name,
                                         name = label,
                                         url = streamUrl,
-                                        type = ExtractorLinkType.VIDEO
+                                        type = linkType
                                     ) {
                                         this.referer = "$mainUrl/"
                                         this.quality = quality
@@ -342,6 +369,10 @@ class MovieBoxProvider : MainAPI() {
                                 emitted = true
                             }
                         }
+
+                        emitArray(streams, ExtractorLinkType.VIDEO, "MP4")
+                        emitArray(dashArr, ExtractorLinkType.DASH, "DASH")
+                        emitArray(hlsArr, ExtractorLinkType.M3U8, "HLS")
                         emitted
                     }.getOrDefault(false)
                 } ?: false

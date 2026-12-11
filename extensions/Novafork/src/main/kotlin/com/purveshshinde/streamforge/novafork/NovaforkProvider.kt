@@ -1,5 +1,6 @@
 package com.purveshshinde.streamforge.novafork
 
+import android.util.Log
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.Episode
@@ -330,35 +331,8 @@ class NovaforkProvider : MainAPI() {
             "$EMBEDO_ORIGIN/embed/movie/$tmdbId"
         }
 
-        val embedUrls = buildList {
-            if (isTv) {
-                add("https://moviesapi.club/tv/$tmdbId-$season-$episode")
-                add("https://vidlink.pro/tv/$tmdbId/$season/$episode")
-                if (imdbId != null) add("https://vidsrc-embed.ru/embed/tv/$imdbId-$season-$episode")
-                add("https://player.videasy.net/tv/$tmdbId/$season/$episode")
-                add("https://111movies.com/tv/$tmdbId/$season/$episode")
-                add("https://player.vidzee.wtf/embed/tv/$tmdbId/$season/$episode")
-                add("https://vidsrc.to/embed/tv/$tmdbId/$season/$episode")
-                add("https://www.2embed.cc/embedtv/$tmdbId&s=$season&e=$episode")
-                add("https://mapple.uk/watch/tv/$tmdbId-$season-$episode")
-                if (imdbId != null) add("https://primesrc.me/embed/tv?imdb=$imdbId&season=$season&episode=$episode")
-                add("https://multiembed.mov/?video_id=$tmdbId&tmdb=1&s=$season&e=$episode")
-                add("https://player.autoembed.cc/embed/tv/$tmdbId/$season/$episode")
-            } else {
-                add("https://moviesapi.club/movie/$tmdbId")
-                add("https://vidlink.pro/movie/$tmdbId")
-                if (imdbId != null) add("https://vidsrc-embed.ru/embed/movie/$imdbId")
-                add("https://player.videasy.net/movie/$tmdbId")
-                add("https://111movies.com/movie/$tmdbId")
-                add("https://player.vidzee.wtf/embed/movie/$tmdbId")
-                add("https://vidsrc.to/embed/movie/$tmdbId")
-                add("https://www.2embed.cc/embed/$tmdbId")
-                add("https://mapple.uk/watch/movie/$tmdbId")
-                add("https://primesrc.me/embed/movie?tmdb=$tmdbId")
-                add("https://multiembed.mov/?video_id=$tmdbId&tmdb=1")
-                add("https://player.autoembed.cc/embed/movie/$tmdbId")
-            }
-        }
+        val sources = discoverNovaforkSources(tmdbId, imdbId, isTv, season, episode)
+        Log.d("Novafork", "loadLinks tmdb=$tmdbId isTv=$isTv imdb=$imdbId -> discovered ${sources.size} sources")
 
         val results = coroutineScope {
             val subTask = async {
@@ -396,11 +370,28 @@ class NovaforkProvider : MainAPI() {
                 } ?: false
             }
 
-            val hostTasks = embedUrls.map { embedUrl ->
+            val hostTasks = sources.map { (srvName, embedUrl) ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
-                            loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+                            Log.d("Novafork", "Trying $srvName -> ${embedUrl.substringBefore("?")}")
+                            val ok = loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
+                                @Suppress("DEPRECATION")
+                                callback.invoke(
+                                    ExtractorLink(
+                                        source = link.source,
+                                        name = "${link.name} [$srvName]",
+                                        url = link.url,
+                                        referer = link.referer,
+                                        quality = link.quality,
+                                        type = link.type,
+                                        headers = link.headers,
+                                        extractorData = link.extractorData
+                                    )
+                                )
+                            }
+                            Log.d("Novafork", "$srvName result=$ok")
+                            ok
                         }.getOrDefault(false)
                     } ?: false
                 }
@@ -662,6 +653,97 @@ class NovaforkProvider : MainAPI() {
             block++
         }
         return out
+    }
+
+    private data class JsProviderDef(
+        val id: String,
+        val name: String,
+        val imdbRequired: Boolean,
+        val pTmdb: String,
+        val pImdb: String,
+        val pSe: String,
+        val pEp: String,
+        val tvTemplate: String,
+        val movieTemplate: String
+    ) {
+        fun buildUrl(tmdbId: String, imdbId: String?, isTv: Boolean, season: Int, episode: Int): String? {
+            if (imdbRequired && imdbId.isNullOrBlank()) return null
+            val raw = if (isTv) tvTemplate else movieTemplate
+            if (raw.isBlank()) return null
+            return raw
+                .replace("\${$pTmdb}", tmdbId)
+                .replace("\${$pImdb}", imdbId ?: "")
+                .replace("\${$pSe}", season.toString())
+                .replace("\${$pEp}", episode.toString())
+                .takeIf { it.startsWith("http") }
+        }
+    }
+
+    @Volatile
+    private var cachedBundleProviders: List<JsProviderDef>? = null
+
+    private suspend fun discoverNovaforkSources(
+        tmdbId: String,
+        imdbId: String?,
+        isTv: Boolean,
+        season: Int,
+        episode: Int
+    ): List<Pair<String, String>> {
+        val defs = cachedBundleProviders ?: runCatching {
+            val playPath = if (isTv) "$mainUrl/play/tv/$tmdbId/$season/$episode" else "$mainUrl/play/movie/$tmdbId"
+            val html = withTimeoutOrNull(8_000L) {
+                app.get(playPath, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).text
+            } ?: return@runCatching emptyList()
+
+            val scriptPath = Regex("""<script[^>]+src=["']([^"']*index-[^"']+\.js)["']""")
+                .find(html)?.groupValues?.get(1) ?: return@runCatching emptyList()
+            val scriptUrl = if (scriptPath.startsWith("http")) scriptPath else "$mainUrl$scriptPath"
+            val js = withTimeoutOrNull(8_000L) {
+                app.get(scriptUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).text
+            } ?: return@runCatching emptyList()
+
+            val anchorIdx = js.indexOf("id:\"moviesapi\"").takeIf { it >= 0 }
+                ?: js.indexOf("id:\"vidlink\"").takeIf { it >= 0 }
+                ?: return@runCatching emptyList()
+            val arrStart = js.lastIndexOf('[', anchorIdx)
+            val arrEnd = js.indexOf(']', anchorIdx)
+            if (arrStart < 0 || arrEnd <= arrStart) return@runCatching emptyList()
+            val slice = js.substring(arrStart, arrEnd + 1)
+
+            val entryRegex = Regex(
+                """\{id:"([^"]+)",name:"([^"]+)"([^}]*?)getUrl:\((\w+),(\w+),(\w+),(\w+)\)=>([^}]+)\}"""
+            )
+            entryRegex.findAll(slice).mapNotNull { m ->
+                val id = m.groupValues[1]
+                val pName = m.groupValues[2]
+                val extra = m.groupValues[3]
+                val pTmdb = m.groupValues[4]
+                val pImdb = m.groupValues[5]
+                val pSe = m.groupValues[6]
+                val pEp = m.groupValues[7]
+                val body = m.groupValues[8].trim()
+                val imdbReq = extra.contains("imdbRequired:!0") || extra.contains("imdbRequired:true")
+
+                val ternary = Regex("""^$pSe\?`([^`]+)`:`([^`]+)`$""").find(body)
+                val (tvTmpl, movieTmpl) = if (ternary != null) {
+                    ternary.groupValues[1] to ternary.groupValues[2]
+                } else {
+                    val single = body.removeSurrounding("`")
+                    val nestedCond = Regex("""\$\{$pSe\?`([^`]+)`:""\}""")
+                    val tvStr = nestedCond.replace(single) { it.groupValues[1] }
+                    val mvStr = nestedCond.replace(single, "")
+                    tvStr to mvStr
+                }
+                JsProviderDef(id, pName, imdbReq, pTmdb, pImdb, pSe, pEp, tvTmpl, movieTmpl)
+            }.toList()
+        }.getOrDefault(emptyList()).also {
+            if (it.isNotEmpty()) cachedBundleProviders = it
+        }
+
+        Log.d("Novafork", "Live JS bundle yielded ${defs.size} provider definitions")
+        return defs.mapNotNull { def ->
+            def.buildUrl(tmdbId, imdbId, isTv, season, episode)?.let { url -> def.name to url }
+        }
     }
 
     private fun JSONObject.toSearchResponse(mediaType: String): SearchResponse? {

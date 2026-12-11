@@ -1,5 +1,6 @@
 package com.purveshshinde.streamforge.tenxflix
 
+import android.util.Log
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
@@ -20,7 +21,9 @@ import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -194,11 +197,19 @@ class TenXFlixProvider : MainAPI() {
                     return@forEach
                 }
             }
-            if (lowerHref.contains("mobilejsr.me/view/") ||
+            val isExternalHost = lowerHref.startsWith("http") &&
+                !lowerHref.contains("10xflix.") &&
+                !lowerHref.contains("t.me/") &&
+                !lowerHref.contains("telegram.") &&
+                !lowerHref.contains("whatsapp.") &&
+                !lowerHref.contains("facebook.") &&
+                !lowerHref.contains("twitter.") &&
+                !lowerHref.contains("instagram.") &&
+                !lowerHref.contains("imdb.com")
+            if (lowerHref.contains("mobilejsr.") ||
                 lowerText.contains("1080") || lowerText.contains("720") ||
                 lowerText.contains("480") || lowerText.contains("2160") ||
-                lowerText.contains("4k") || lowerHref.contains("hubcloud") ||
-                lowerHref.contains("gofile") || lowerHref.contains("streamtape")
+                lowerText.contains("4k") || isExternalHost
             ) {
                 linkArr.put(href)
             }
@@ -252,13 +263,17 @@ class TenXFlixProvider : MainAPI() {
             linksArr.optString(i).takeIf { it.isNotBlank() }
         }.distinct()
 
+        Log.d("10xFlix", "loadLinks: watchUrl=${watchUrl.substringBefore("?")} rawCount=${rawLinks.size}")
+
         val resolvedHosts = coroutineScope {
             rawLinks.map { rawUrl ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
-                            if (rawUrl.contains("mobilejsr.me/view/", ignoreCase = true)) {
-                                unlockMobileJsr(rawUrl, watchUrl)
+                            if (rawUrl.contains("mobilejsr.", ignoreCase = true) && rawUrl.contains("/view/", ignoreCase = true)) {
+                                val unlocked = unlockMobileJsr(rawUrl, watchUrl)
+                                Log.d("10xFlix", "Unlocked ${rawUrl.substringBefore("?")} -> ${unlocked.size} hosts")
+                                unlocked
                             } else {
                                 listOf(rawUrl)
                             }
@@ -268,12 +283,42 @@ class TenXFlixProvider : MainAPI() {
             }.awaitAll()
         }.flatten().distinct()
 
+        Log.d("10xFlix", "Total discovered hosts: ${resolvedHosts.size} -> ${resolvedHosts.map { it.substringAfter("://").substringBefore("/") }.distinct()}")
+
         val results = coroutineScope {
             resolvedHosts.map { hostUrl ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
-                            loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                            val hostDomain = hostUrl.substringAfter("://").substringBefore("/")
+                            val ok = loadExtractor(hostUrl, "$mainUrl/", subtitleCallback, callback)
+                            if (ok) {
+                                Log.d("10xFlix", "loadExtractor OK for $hostDomain")
+                                true
+                            } else if (hostUrl.substringBefore("?").let {
+                                    it.endsWith(".mp4", true) || it.endsWith(".mkv", true) || it.endsWith(".m3u8", true)
+                                }) {
+                                val linkType = if (hostUrl.substringBefore("?").endsWith(".m3u8", true)) {
+                                    ExtractorLinkType.M3U8
+                                } else {
+                                    ExtractorLinkType.VIDEO
+                                }
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = hostDomain,
+                                        name = "$name ($hostDomain)",
+                                        url = hostUrl,
+                                        type = linkType
+                                    ) {
+                                        this.referer = "$mainUrl/"
+                                    }
+                                )
+                                Log.d("10xFlix", "Direct media fallback OK for $hostDomain")
+                                true
+                            } else {
+                                Log.d("10xFlix", "loadExtractor returned false for $hostDomain")
+                                false
+                            }
                         }.getOrDefault(false)
                     } ?: false
                 }
@@ -299,14 +344,15 @@ class TenXFlixProvider : MainAPI() {
         return postDoc.select("a[href^=http]").mapNotNull { a ->
             val href = a.attr("href").trim()
             val lower = href.lowercase()
-            if (lower.contains("mobilejsr.me") || lower.contains("google.com") ||
-                lower.contains("t.me/") || lower.contains("is.gd/")
+            if (lower.contains("mobilejsr.") || lower.contains("google.com") ||
+                lower.contains("t.me/") || lower.contains("is.gd/") ||
+                lower.contains("favicon.cc") || lower.contains("w3.org")
             ) {
                 null
             } else {
                 href
             }
-        }
+        }.distinct()
     }
 
     private fun isRealPoster(url: String): Boolean {

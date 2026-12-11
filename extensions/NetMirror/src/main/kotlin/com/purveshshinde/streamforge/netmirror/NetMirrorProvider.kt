@@ -1,5 +1,6 @@
 package com.purveshshinde.streamforge.netmirror
 
+import android.util.Log
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
@@ -24,11 +25,13 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.getQualityFromName
+import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
@@ -176,22 +179,23 @@ class NetMirrorProvider : MainAPI() {
 
         val epLinks = doc.select("a[href*=/play/]")
             .mapNotNull { a ->
-                val href = a.attr("href")
+                val href = fixUrl(a.attr("href"))
                 val m = SE_EP_REGEX.find(href) ?: return@mapNotNull null
                 val se = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
                 val ep = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
-                se to ep
+                Triple(se, ep, href)
             }
-            .distinct()
+            .distinctBy { it.first to it.second }
 
         if (epLinks.isNotEmpty()) {
-            val episodes = epLinks.map { (se, ep) ->
+            val episodes = epLinks.map { (se, ep, playHref) ->
                 val data = JSONObject().apply {
                     put("type", "series")
                     put("title", cleanTitle)
                     if (year != null) put("year", year)
                     put("season", se)
                     put("episode", ep)
+                    put("playUrl", playHref)
                 }.toString()
                 newEpisode(data) {
                     this.season = se
@@ -207,10 +211,12 @@ class NetMirrorProvider : MainAPI() {
             }
         }
 
+        val moviePlayUrl = doc.selectFirst("a[href*=/play/]")?.attr("href")?.let { fixUrl(it) } ?: ""
         val data = JSONObject().apply {
             put("type", "movie")
             put("title", cleanTitle)
             if (year != null) put("year", year)
+            if (moviePlayUrl.isNotBlank()) put("playUrl", moviePlayUrl)
         }.toString()
 
         return newMovieLoadResponse(cleanTitle, url, TvType.Movie, data) {
@@ -233,88 +239,214 @@ class NetMirrorProvider : MainAPI() {
         val year = payload.optInt("year", 0)
         val season = payload.optInt("season", 1)
         val episode = payload.optInt("episode", 1)
+        val playUrl = payload.optString("playUrl").trim()
 
         val tmdbType = if (type == "series") "tv" else "movie"
-        val encodedTitle = URLEncoder.encode(title, "UTF-8")
-        val yearParam = if (year > 1900) {
-            if (tmdbType == "tv") "&first_air_date_year=$year" else "&year=$year"
-        } else ""
-        val tmdbSearchJson = withTimeoutOrNull(8_000L) {
-            runCatching {
-                app.get(
-                    "$TMDB_API/search/$tmdbType?api_key=$TMDB_KEY&query=$encodedTitle$yearParam",
-                    headers = mapOf("User-Agent" to USER_AGENT)
-                ).text
-            }.getOrNull()
-        } ?: return false
+        var tmdbId = 0
+        var imdbId: String? = null
+        val discoveredEmbeds = mutableListOf<Pair<String, String>>() // label -> embedUrl
 
-        val tmdbId = runCatching {
-            JSONObject(tmdbSearchJson).optJSONArray("results")?.optJSONObject(0)?.optInt("id", 0) ?: 0
-        }.getOrDefault(0)
-        if (tmdbId <= 0) return false
+        // Step 1: Fetch the actual NetMirror player page if available (or /watch-tmdb/{tmdbId})
+        val playDoc = if (playUrl.startsWith("http")) {
+            withTimeoutOrNull(8_000L) {
+                runCatching {
+                    app.get(playUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).document
+                }.getOrNull()
+            }
+        } else null
 
-        val apiUrl = if (type == "series") {
-            "$STREAM_API/api/streams/series/$tmdbId?season=$season&episode=$episode"
-        } else {
-            "$STREAM_API/api/streams/movie/$tmdbId"
+        val cfg = playDoc?.selectFirst("#player-config")
+        if (cfg != null) {
+            tmdbId = cfg.attr("data-tmdbid").trim().toIntOrNull() ?: 0
+            imdbId = cfg.attr("data-imdb").trim().takeIf { it.startsWith("tt") }
+            val embedsRaw = cfg.attr("data-embeds").trim()
+            if (embedsRaw.isNotEmpty() && tmdbId > 0) {
+                runCatching {
+                    val arr = JSONArray(embedsRaw)
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val srvNum = item.optInt("n", i + 1)
+                        val tag = item.optString("tag").trim()
+                        val tmpl = if (type == "series") {
+                            item.optString("t").ifBlank { item.optString("m") }
+                        } else {
+                            item.optString("m").ifBlank { item.optString("t") }
+                        }
+                        if (tmpl.isBlank()) continue
+                        val resolved = tmpl
+                            .replace("{tmdb}", tmdbId.toString())
+                            .replace("{se}", season.toString())
+                            .replace("{ep}", episode.toString())
+                        val srvLabel = if (tag.isNotBlank()) "Server $srvNum ($tag)" else "Server $srvNum"
+                        discoveredEmbeds.add(srvLabel to resolved)
+                    }
+                }
+            }
+            Log.d("NetMirror", "Player config tmdbId=$tmdbId imdb=$imdbId embeds=${discoveredEmbeds.size}")
         }
 
-        val streamJson = withTimeoutOrNull(10_000L) {
-            runCatching {
-                app.get(
-                    apiUrl,
-                    headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://playapi.cyou/")
-                ).text
-            }.getOrNull()
-        } ?: return false
+        // Fallback TMDB lookup if player page didn't provide tmdbId
+        if (tmdbId <= 0) {
+            val encodedTitle = URLEncoder.encode(title, "UTF-8")
+            val yearParam = if (year > 1900) {
+                if (tmdbType == "tv") "&first_air_date_year=$year" else "&year=$year"
+            } else ""
+            val tmdbSearchJson = withTimeoutOrNull(8_000L) {
+                runCatching {
+                    app.get(
+                        "$TMDB_API/search/$tmdbType?api_key=$TMDB_KEY&query=$encodedTitle$yearParam",
+                        headers = mapOf("User-Agent" to USER_AGENT)
+                    ).text
+                }.getOrNull()
+            }
+            tmdbId = runCatching {
+                JSONObject(tmdbSearchJson ?: "{}").optJSONArray("results")?.optJSONObject(0)?.optInt("id", 0) ?: 0
+            }.getOrDefault(0)
+        }
 
-        val root = runCatching { JSONObject(streamJson) }.getOrNull() ?: return false
-        val imdbId = root.optString("imdbId").takeIf { it.startsWith("tt") }
-        val streams = root.optJSONArray("streams") ?: return false
+        // If we had no playUrl earlier but now have tmdbId, fetch /watch-tmdb/{tmdbId} for its data-embeds menu
+        if (discoveredEmbeds.isEmpty() && tmdbId > 0) {
+            val tmdbWatchUrl = if (type == "series") {
+                "$mainUrl/watch-tmdb/$tmdbId?type=tv&se=$season&ep=$episode"
+            } else {
+                "$mainUrl/watch-tmdb/$tmdbId?type=movie"
+            }
+            val watchDoc = withTimeoutOrNull(8_000L) {
+                runCatching {
+                    app.get(tmdbWatchUrl, headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")).document
+                }.getOrNull()
+            }
+            val wCfg = watchDoc?.selectFirst("#player-config")
+            if (wCfg != null) {
+                if (imdbId == null) imdbId = wCfg.attr("data-imdb").trim().takeIf { it.startsWith("tt") }
+                val embedsRaw = wCfg.attr("data-embeds").trim()
+                if (embedsRaw.isNotEmpty()) {
+                    runCatching {
+                        val arr = JSONArray(embedsRaw)
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val srvNum = item.optInt("n", i + 1)
+                            val tag = item.optString("tag").trim()
+                            val tmpl = if (type == "series") {
+                                item.optString("t").ifBlank { item.optString("m") }
+                            } else {
+                                item.optString("m").ifBlank { item.optString("t") }
+                            }
+                            if (tmpl.isBlank()) continue
+                            val resolved = tmpl
+                                .replace("{tmdb}", tmdbId.toString())
+                                .replace("{se}", season.toString())
+                                .replace("{ep}", episode.toString())
+                            val srvLabel = if (tag.isNotBlank()) "Server $srvNum ($tag)" else "Server $srvNum"
+                            discoveredEmbeds.add(srvLabel to resolved)
+                        }
+                    }
+                }
+                Log.d("NetMirror", "watch-tmdb discovered embeds=${discoveredEmbeds.size}")
+            }
+        }
 
-        var emitted = false
-        coroutineScope {
-            val subJob = async {
+        val seenUrls = java.util.Collections.synchronizedSet(HashSet<String>())
+        val safeCallback: (ExtractorLink) -> Unit = { link ->
+            if (seenUrls.add(link.url)) {
+                callback.invoke(link)
+            }
+        }
+
+        val results = coroutineScope {
+            val embedTasks = discoveredEmbeds.map { (srvLabel, embedUrl) ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            Log.d("NetMirror", "Trying $srvLabel -> ${embedUrl.substringBefore("?")}")
+                            val ok = loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
+                                @Suppress("DEPRECATION")
+                                safeCallback.invoke(
+                                    ExtractorLink(
+                                        source = link.source,
+                                        name = "${link.name} [$srvLabel]",
+                                        url = link.url,
+                                        referer = link.referer,
+                                        quality = link.quality,
+                                        type = link.type,
+                                        headers = link.headers,
+                                        extractorData = link.extractorData
+                                    )
+                                )
+                            }
+                            Log.d("NetMirror", "$srvLabel result=$ok")
+                            ok
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }
+
+            val stayawayxTask = async {
+                if (tmdbId <= 0) return@async false
+                val apiUrl = if (type == "series") {
+                    "$STREAM_API/api/streams/series/$tmdbId?season=$season&episode=$episode"
+                } else {
+                    "$STREAM_API/api/streams/movie/$tmdbId"
+                }
+                val streamJson = withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        app.get(
+                            apiUrl,
+                            headers = mapOf("User-Agent" to USER_AGENT, "Referer" to "https://playapi.cyou/")
+                        ).text
+                    }.getOrNull()
+                } ?: return@async false
+
+                val root = runCatching { JSONObject(streamJson) }.getOrNull() ?: return@async false
+                if (imdbId == null) imdbId = root.optString("imdbId").takeIf { it.startsWith("tt") }
+                val streams = root.optJSONArray("streams") ?: return@async false
+                var localEmitted = false
+                for (i in 0 until streams.length()) {
+                    val item = streams.optJSONObject(i) ?: continue
+                    val streamUrl = item.optString("url").takeIf { it.startsWith("http") } ?: continue
+                    val sName = item.optString("title").ifBlank { item.optString("name", "NetMirror") }
+                    val headersObj = item.optJSONObject("headers")
+                    val hdrs = buildMap {
+                        headersObj?.keys()?.forEach { k ->
+                            put(k, headersObj.optString(k))
+                        }
+                    }
+                    val ref = hdrs["Referer"] ?: hdrs["referer"] ?: "$mainUrl/"
+                    val linkType = when {
+                        streamUrl.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+                        streamUrl.contains(".mp4", ignoreCase = true) -> ExtractorLinkType.VIDEO
+                        else -> ExtractorLinkType.M3U8
+                    }
+                    val quality = getQualityFromName(sName).takeIf { it > 0 } ?: Qualities.Unknown.value
+                    safeCallback.invoke(
+                        newExtractorLink(
+                            source = name,
+                            name = sName,
+                            url = streamUrl,
+                            type = linkType
+                        ) {
+                            this.referer = ref
+                            this.quality = quality
+                            this.headers = hdrs
+                        }
+                    )
+                    localEmitted = true
+                }
+                localEmitted
+            }
+
+            val subTask = async {
                 if (imdbId != null) {
                     withTimeoutOrNull(6_000L) {
-                        fetchOpenSubtitles(imdbId, type == "series", season, episode, subtitleCallback)
+                        fetchOpenSubtitles(imdbId!!, type == "series", season, episode, subtitleCallback)
                     }
                 }
+                false
             }
-            for (i in 0 until streams.length()) {
-                val item = streams.optJSONObject(i) ?: continue
-                val streamUrl = item.optString("url").takeIf { it.startsWith("http") } ?: continue
-                val sName = item.optString("title").ifBlank { item.optString("name", "NetMirror") }
-                val headersObj = item.optJSONObject("headers")
-                val hdrs = buildMap {
-                    headersObj?.keys()?.forEach { k ->
-                        put(k, headersObj.optString(k))
-                    }
-                }
-                val ref = hdrs["Referer"] ?: hdrs["referer"] ?: "$mainUrl/"
-                val linkType = when {
-                    streamUrl.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
-                    streamUrl.contains(".mp4", ignoreCase = true) -> ExtractorLinkType.VIDEO
-                    else -> ExtractorLinkType.M3U8
-                }
-                val quality = getQualityFromName(sName).takeIf { it > 0 } ?: Qualities.Unknown.value
-                callback.invoke(
-                    newExtractorLink(
-                        source = name,
-                        name = sName,
-                        url = streamUrl,
-                        type = linkType
-                    ) {
-                        this.referer = ref
-                        this.quality = quality
-                        this.headers = hdrs
-                    }
-                )
-                emitted = true
-            }
-            subJob.await()
+
+            (embedTasks + listOf(stayawayxTask, subTask)).awaitAll()
         }
-        return emitted
+        return results.any { it }
     }
 
     private suspend fun fetchOpenSubtitles(

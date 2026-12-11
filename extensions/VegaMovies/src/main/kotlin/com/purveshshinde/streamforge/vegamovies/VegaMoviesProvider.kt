@@ -1,6 +1,7 @@
 package com.purveshshinde.streamforge.vegamovies
 
 import android.util.Base64
+import android.util.Log
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
@@ -246,10 +247,19 @@ class VegaMoviesProvider : MainAPI() {
         } ?: emptyList()
 
         val linkArr = discoverPageServers(doc, url)
+        val videoId = doc.selectFirst("#video-player-module")?.attr("data-videoid")
+            ?.trim()?.takeIf { it.isNotEmpty() && !it.contains("xfvalue", ignoreCase = true) } ?: ""
+        val playerJsPath = doc.select("script[src]").firstOrNull {
+            it.attr("src").contains("player.js", ignoreCase = true)
+        }?.attr("src")?.trim()?.let { normalizeServerUrl(it, url) } ?: ""
+
+        Log.d("VegaMovies", "load: url=${url.substringBefore("?")} discovered=${linkArr.length()} videoId=${videoId.ifEmpty { "none" }}")
 
         val data = JSONObject().apply {
             put("watchUrl", url)
             put("links", linkArr)
+            if (videoId.isNotEmpty()) put("videoId", videoId)
+            if (playerJsPath.isNotEmpty()) put("playerJs", playerJsPath)
         }.toString()
 
         val isSeries = SERIES_TITLE_REGEX.containsMatchIn(title) || url.contains("season-", true)
@@ -291,7 +301,9 @@ class VegaMoviesProvider : MainAPI() {
     ): Boolean {
         val payload = runCatching { JSONObject(data) }.getOrNull() ?: return false
         val watchUrl = payload.optString("watchUrl", "$mainUrl/")
-        val linksArr = payload.optJSONArray("links") ?: return false
+        val videoId = payload.optString("videoId").trim()
+        val playerJsUrl = payload.optString("playerJs").trim()
+        val linksArr = payload.optJSONArray("links") ?: JSONArray()
         val rawLinks = (0 until linksArr.length()).mapNotNull { i ->
             val obj = linksArr.optJSONObject(i)
             if (obj != null) {
@@ -307,24 +319,68 @@ class VegaMoviesProvider : MainAPI() {
             u to if ((urlCounts[u] ?: 1) > 1) "" else q
         }
 
+        Log.d("VegaMovies", "loadLinks: watchUrl=${watchUrl.substringBefore("?")} rawLinks=${uniqueRawLinks.size} videoId=${videoId.ifEmpty { "none" }}")
+
+        val streamPhpLinks = uniqueRawLinks.filter { (u, _) -> u.contains("stream.php", ignoreCase = true) }
+        val nonStreamLinks = uniqueRawLinks.filterNot { (u, _) -> u.contains("stream.php", ignoreCase = true) }
+
         val resolvedHosts = coroutineScope {
-            uniqueRawLinks.map { (rawUrl, qLabel) ->
+            val hostResolveTasks = nonStreamLinks.map { (rawUrl, qLabel) ->
                 async {
                     withTimeoutOrNull(5_000L) {
                         runCatching {
-                            if (rawUrl.contains("neodrive.", ignoreCase = true)) {
-                                resolveNeodrive(rawUrl, watchUrl, qLabel)
-                            } else {
-                                listOf(unwrapShrinkme(rawUrl) to qLabel)
+                            when {
+                                rawUrl.contains("neodrive.", ignoreCase = true) -> {
+                                    val hosts = resolveNeodrive(rawUrl, watchUrl, qLabel)
+                                    Log.d("VegaMovies", "Neodrive ${rawUrl.substringBefore("?")} -> ${hosts.size} hosts")
+                                    hosts
+                                }
+                                rawUrl.contains("mobilejsr.", ignoreCase = true) && rawUrl.contains("/view/", ignoreCase = true) -> {
+                                    val hosts = unlockMobileJsr(rawUrl, watchUrl, qLabel)
+                                    Log.d("VegaMovies", "MobileJsr ${rawUrl.substringBefore("?")} -> ${hosts.size} hosts")
+                                    hosts
+                                }
+                                else -> listOf(unwrapShrinkme(rawUrl) to qLabel)
                             }
                         }.getOrDefault(emptyList())
                     } ?: emptyList()
                 }
-            }.awaitAll()
-        }.flatten().distinctBy { it.first }
+            }
+            val playerServersTask = async {
+                if (videoId.isNotEmpty() && playerJsUrl.isNotEmpty()) {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching {
+                            resolveVegaPlayerServers(playerJsUrl, videoId, watchUrl)
+                        }.getOrDefault(emptyList())
+                    } ?: emptyList()
+                } else {
+                    emptyList()
+                }
+            }
+            (hostResolveTasks.awaitAll().flatten() + playerServersTask.await()).distinctBy { it.first }
+        }
+
+        Log.d("VegaMovies", "Resolved hosts=${resolvedHosts.size}, streamPhp=${streamPhpLinks.size}")
+
+        val seenStreamUrls = java.util.Collections.synchronizedSet(HashSet<String>())
+        val dedupCallback: (ExtractorLink) -> Unit = { link ->
+            if (seenStreamUrls.add(link.url)) {
+                callback.invoke(link)
+            }
+        }
 
         val results = coroutineScope {
-            resolvedHosts.sortedBy { (u, _) ->
+            val directPlaybackTasks = streamPhpLinks.map { (streamUrl, _) ->
+                async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching {
+                            extractNeodriveStream(streamUrl, watchUrl, dedupCallback)
+                        }.getOrDefault(false)
+                    } ?: false
+                }
+            }
+
+            val hostTasks = resolvedHosts.sortedBy { (u, _) ->
                 when {
                     u.contains("vcloud.", true) -> 0
                     u.contains("hubcloud.", true) || u.contains("gdflix.", true) -> 1
@@ -337,7 +393,7 @@ class VegaMoviesProvider : MainAPI() {
                             val taggedCallback: (ExtractorLink) -> Unit = { link ->
                                 if (qLabel.isNotBlank() && !link.name.contains(qLabel, ignoreCase = true)) {
                                     @Suppress("DEPRECATION")
-                                    callback.invoke(
+                                    dedupCallback.invoke(
                                         ExtractorLink(
                                             source = link.source,
                                             name = "${link.name} [$qLabel]",
@@ -350,7 +406,7 @@ class VegaMoviesProvider : MainAPI() {
                                         )
                                     )
                                 } else {
-                                    callback.invoke(link)
+                                    dedupCallback.invoke(link)
                                 }
                             }
                             when {
@@ -360,10 +416,10 @@ class VegaMoviesProvider : MainAPI() {
                                     extractVcloud(hostUrl, qLabel, subtitleCallback, taggedCallback)
                                 hostUrl.contains("vegadrive.", ignoreCase = true) ->
                                     extractVegadrive(hostUrl, subtitleCallback, taggedCallback)
-                                hostUrl.contains(".mp4", ignoreCase = true) ||
-                                    hostUrl.contains(".mkv", ignoreCase = true) ||
-                                    hostUrl.contains(".m3u8", ignoreCase = true) -> {
-                                    val t = if (hostUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                hostUrl.substringBefore("?").let {
+                                    it.endsWith(".mp4", true) || it.endsWith(".mkv", true) || it.endsWith(".m3u8", true)
+                                } -> {
+                                    val t = if (hostUrl.substringBefore("?").endsWith(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                                     val q = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.Unknown.value
                                     taggedCallback.invoke(
                                         newExtractorLink(name, if (qLabel.isNotBlank()) "Direct [$qLabel]" else "Direct", hostUrl, t) {
@@ -379,7 +435,9 @@ class VegaMoviesProvider : MainAPI() {
                         }.getOrDefault(false)
                     } ?: false
                 }
-            }.awaitAll()
+            }
+
+            (directPlaybackTasks + hostTasks).awaitAll()
         }
         return results.any { it }
     }
@@ -539,7 +597,96 @@ class VegaMoviesProvider : MainAPI() {
                 }
             }
         }
+        contentRoot.select("script").forEach { scriptEl ->
+            val jsText = scriptEl.data()
+            Regex("""https?://[^'"\s]+/stream\.php\?id=[^'"\s]+""").findAll(jsText).forEach { m ->
+                val resolved = normalizeServerUrl(m.value, pageUrl) ?: return@forEach
+                val key = "$resolved|Stream"
+                if (seen.add(key)) {
+                    linkArr.put(JSONObject().apply {
+                        put("url", resolved)
+                        put("q", "Stream")
+                    })
+                }
+            }
+        }
         return linkArr
+    }
+
+    private suspend fun extractNeodriveStream(
+        streamPhpUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = app.get(streamPhpUrl, headers = baseHeaders(referer)).text
+        val mediaUrls = Regex("""https?://[^'"\s<>]+\.(?:mkv|mp4|m3u8)(?:\?[^'"\s<>]*)?""", RegexOption.IGNORE_CASE)
+            .findAll(html)
+            .map { it.value.replace("\\/", "/") }
+            .distinct()
+            .toList()
+        Log.d("VegaMovies", "stream.php ${streamPhpUrl.substringBefore("?")} -> ${mediaUrls.size} direct media URLs")
+        if (mediaUrls.isEmpty()) return false
+        mediaUrls.forEachIndexed { idx, mediaUrl ->
+            val pathOnly = mediaUrl.substringBefore("?")
+            val linkType = if (pathOnly.endsWith(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            val q = getQualityFromName(pathOnly)
+            val label = buildString {
+                append("Vega Stream")
+                if (mediaUrls.size > 1) append(" #${idx + 1}")
+            }
+            callback.invoke(
+                newExtractorLink("Vega Stream", label, mediaUrl, linkType) {
+                    this.referer = streamPhpUrl
+                    this.quality = q
+                }
+            )
+        }
+        return true
+    }
+
+    private suspend fun resolveVegaPlayerServers(
+        playerJsUrl: String,
+        videoId: String,
+        referer: String
+    ): List<Pair<String, String>> {
+        val js = app.get(playerJsUrl, headers = baseHeaders(referer)).text
+        val tmplRegex = Regex("""(\w+)=>`([^`]+)`""")
+        val urls = tmplRegex.findAll(js).mapIndexedNotNull { idx, m ->
+            val param = m.groupValues[1]
+            val url = m.groupValues[2].replace("\${$param}", videoId)
+            if (url.startsWith("http")) url to "Server ${idx + 1}" else null
+        }.toList()
+        Log.d("VegaMovies", "player.js discovered ${urls.size} servers for videoId=$videoId")
+        return urls
+    }
+
+    private suspend fun unlockMobileJsr(
+        viewUrl: String,
+        referer: String,
+        qLabel: String
+    ): List<Pair<String, String>> {
+        val resp = app.get(viewUrl, headers = baseHeaders(referer))
+        val csrf = resp.document.selectFirst("input[name=_csrf]")?.attr("value")?.trim()
+            ?: return emptyList()
+        val postDoc = app.post(
+            viewUrl,
+            data = mapOf("_csrf" to csrf),
+            cookies = resp.cookies,
+            headers = baseHeaders(viewUrl)
+        ).document
+        return postDoc.select("a[href^=http]").mapNotNull { a ->
+            val href = a.attr("href").trim()
+            val lower = href.lowercase()
+            if (lower.contains("mobilejsr.") || lower.contains("google.com") ||
+                lower.contains("t.me/") || lower.contains("is.gd/") ||
+                lower.contains("favicon.cc") || lower.contains("w3.org") ||
+                isNavOrJunkUrl(href)
+            ) {
+                null
+            } else {
+                href to qLabel
+            }
+        }.distinctBy { it.first }
     }
 
     private fun normalizeServerUrl(raw: String, baseUrl: String): String? {

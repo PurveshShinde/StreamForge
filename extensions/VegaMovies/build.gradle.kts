@@ -4,7 +4,7 @@ dependencies {
     compileOnly("com.google.android.material:material:1.4.0")
 }
 
-version = 1
+version = 2
 
 android {
     namespace = "com.purveshshinde.streamforge.vegamovies"
