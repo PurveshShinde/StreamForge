@@ -31,19 +31,36 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 class VegaMoviesProvider : MainAPI() {
-    override var mainUrl = "https://1vegamovie.com.in"
+    override var mainUrl = "https://vegamoviee.co"
     override var name = "VegaMovies"
     override val hasMainPage = true
     override var lang = "hi"
-    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.NSFW)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
 
     override val mainPage = mainPageOf(
         "" to "Latest Updates",
         "bollywood/" to "Bollywood",
         "hollywood/" to "Hollywood",
         "south-hindi/" to "South Hindi",
+        "dual-audio/" to "Dual Audio",
+        "multi-audio/" to "Multi Audio",
+        "netflix/" to "Netflix",
+        "amazon-prime/" to "AMZN Prime",
+        "korean/" to "Korean",
         "web-series/" to "Web Series",
-        "18-adult/" to "18+ Adult"
+        "18-adult/" to "18+ Adult",
+        "anime/" to "Anime",
+        "telugu/" to "Telugu",
+        "tamil/" to "Tamil",
+        "malayalam/" to "Malayalam",
+        "kannada/" to "Kannada",
+        "punjabi/" to "Punjabi",
+        "marathi/" to "Marathi",
+        "vegamovies.html" to "Vegamovies",
+        "hdhub4u.html" to "Hdhub4u",
+        "filmyzilla.html" to "Filmyzilla",
+        "mp4moviez.html" to "Mp4moviez",
+        "filmyfly.html" to "Filmyfly"
     )
 
     private val cfKiller by lazy { CloudflareKiller() }
@@ -64,15 +81,19 @@ class VegaMoviesProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = if (request.data.isEmpty()) "$mainUrl/" else "$mainUrl/${request.data}"
-        val url = if (page <= 1) base else "${base}page/$page/"
+        val url = if (page <= 1 || request.data.endsWith(".html")) base else "${base}page/$page/"
         val doc = app.get(url, headers = baseHeaders(), interceptor = cfKiller).document
         doc.select("aside, .sidebar, .widget, footer").remove()
-        val isNsfw = request.data.contains("18")
-        var items = doc.select("article.short").mapNotNull { it.toSearchResponse(isNsfw) }
+        var items = doc.select("article.short").mapNotNull { it.toSearchResponse() }
+        if (items.isEmpty() && request.data.endsWith(".html") && page <= 1) {
+            val fallbackDoc = app.get("$mainUrl/", headers = baseHeaders(), interceptor = cfKiller).document
+            fallbackDoc.select("aside, .sidebar, .widget, footer").remove()
+            items = fallbackDoc.select("article.short").mapNotNull { it.toSearchResponse() }
+        }
         if (request.data.isEmpty()) {
             items = items.filterNot { EXCLUDED_CAROUSEL_REGEX.containsMatchIn(it.name) }
         }
-        val hasNext = doc.selectFirst("a[href*=page/${page + 1}]") != null
+        val hasNext = !request.data.endsWith(".html") && doc.selectFirst("a[href*=page/${page + 1}]") != null
         return newHomePageResponse(HomePageList(request.name, items), hasNext = hasNext)
     }
 
@@ -148,7 +169,7 @@ class VegaMoviesProvider : MainAPI() {
 
         doc.select("aside, .sidebar, .widget, footer").remove()
         val container = doc.selectFirst("main, #content, .search-results, .movies-list, #dle-content") ?: doc
-        return container.select("article.short").mapNotNull { it.toSearchResponse(false) }
+        return container.select("article.short").mapNotNull { it.toSearchResponse() }
     }
 
     private suspend fun fetchImdbCanonicalTitle(query: String): String? {
@@ -231,7 +252,7 @@ class VegaMoviesProvider : MainAPI() {
             put("links", linkArr)
         }.toString()
 
-        val tvType = if (title.contains("18+") || url.contains("18-")) TvType.NSFW else TvType.Movie
+        val tvType = if (SERIES_TITLE_REGEX.containsMatchIn(title)) TvType.TvSeries else TvType.Movie
         return newMovieLoadResponse(title, url, tvType, data) {
             this.posterUrl = poster
             this.plot = plot
@@ -258,10 +279,14 @@ class VegaMoviesProvider : MainAPI() {
                 val u = linksArr.optString(i).takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 u to ""
             }
-        }.distinctBy { it.first }
+        }
+        val urlCounts = rawLinks.groupingBy { it.first }.eachCount()
+        val uniqueRawLinks = rawLinks.distinctBy { it.first }.map { (u, q) ->
+            u to if ((urlCounts[u] ?: 1) > 1) "" else q
+        }
 
         val resolvedHosts = coroutineScope {
-            rawLinks.map { (rawUrl, qLabel) ->
+            uniqueRawLinks.map { (rawUrl, qLabel) ->
                 async {
                     withTimeoutOrNull(8_000L) {
                         runCatching {
@@ -316,7 +341,8 @@ class VegaMoviesProvider : MainAPI() {
             val href = unwrapShrinkme(a.attr("href").trim())
             val lower = href.lowercase()
             if (lower.contains("neodrive.pro") || lower.contains("t.me/") ||
-                lower.contains("telegram.") || lower.contains("1vegamovie")
+                lower.contains("telegram.") || lower.contains("1vegamovie") ||
+                lower.contains("vegamoviee.")
             ) {
                 null
             } else {
@@ -331,7 +357,7 @@ class VegaMoviesProvider : MainAPI() {
         return runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8") }.getOrDefault(url)
     }
 
-    private fun Element.toSearchResponse(isNsfw: Boolean): SearchResponse? {
+    private fun Element.toSearchResponse(): SearchResponse? {
         val linkEl = selectFirst(".post-title a[href], .thumbnail a[href]") ?: return null
         val href = fixUrl(linkEl.attr("href"))
         val title = selectFirst(".post-title h3 a, .post-title a")?.text()?.trim()
@@ -340,10 +366,10 @@ class VegaMoviesProvider : MainAPI() {
         val poster = fixUrlNull(selectFirst(".thumbnail img")?.attr("src"))
         val isTv = SERIES_TITLE_REGEX.containsMatchIn(title)
 
-        return when {
-            isNsfw || title.contains("18+") -> newMovieSearchResponse(title, href, TvType.NSFW) { this.posterUrl = poster }
-            isTv -> newTvSeriesSearchResponse(title, href, TvType.TvSeries) { this.posterUrl = poster }
-            else -> newMovieSearchResponse(title, href, TvType.Movie) { this.posterUrl = poster }
+        return if (isTv) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) { this.posterUrl = poster }
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) { this.posterUrl = poster }
         }
     }
 }

@@ -11,5 +11,5 @@ cloudstream {
     description = "Stream and download movies and web series from VegaMovies"
     authors = listOf("PurveshShinde")
     status = 1
-    tvTypes = listOf("Movie", "TvSeries", "NSFW")
+    tvTypes = listOf("Movie", "TvSeries", "Anime")
 }
