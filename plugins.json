@@ -1,26 +1,5 @@
 [
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/10xFlix.cs3",
-        "status": 1,
-        "version": 2,
-        "name": "10xFlix",
-        "internalName": "10xFlix",
-        "authors": [
-            "PurveshShinde"
-        ],
-        "description": "Stream and download movies from 10xFlix",
-        "fileSize": 30844,
-        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
-        "language": "hi",
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/10xFlix/10xflix_logo.png",
-        "apiVersion": 1,
-        "fileHash": "sha256-be2e7610520cae7ab04e0da27093600eea62dafd0cf964de73c7afccd58cbac3"
-    },
-    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/CineStream.cs3",
         "status": 1,
         "version": 1,
@@ -146,27 +125,5 @@
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/Streamex/streamex_logo.png",
         "apiVersion": 1,
         "fileHash": "sha256-a26d6b13520559fca5d69d859f1148c54392460de3bedf1c0fb1740d69c2bd0c"
-    },
-    {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/VegaMovies.cs3",
-        "status": 1,
-        "version": 2,
-        "name": "VegaMovies",
-        "internalName": "VegaMovies",
-        "authors": [
-            "PurveshShinde"
-        ],
-        "description": "Stream and download movies and web series from VegaMovies",
-        "fileSize": 67277,
-        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
-        "language": "hi",
-        "tvTypes": [
-            "Movie",
-            "TvSeries",
-            "Anime"
-        ],
-        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/VegaMovies/vegamovies_logo.png",
-        "apiVersion": 1,
-        "fileHash": "sha256-cb5244314f971d46ff2f5eed45a62edb31207994edf219764ce42452694e55a9"
     }
 ]
