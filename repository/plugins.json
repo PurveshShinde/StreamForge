@@ -24,27 +24,6 @@
         "fileHash": "sha256-acd584d4377aa119ce027392830a175c5d7fdc1f1f6a7883a3b1b49bbc0c41fc"
     },
     {
-        "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieBox.cs3",
-        "status": 1,
-        "version": 2,
-        "name": "MovieBox",
-        "internalName": "MovieBox",
-        "authors": [
-            "PurveshShinde"
-        ],
-        "description": "Stream movies and TV shows from MovieBox",
-        "fileSize": 34830,
-        "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
-        "language": "en",
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieBox/moviebox_logo.png",
-        "apiVersion": 1,
-        "fileHash": "sha256-0254e3fc148c3f2104fadd0ab126d75052d1fc5b162e71ff07753d41a6adb007"
-    },
-    {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
         "status": 1,
         "version": 1,
