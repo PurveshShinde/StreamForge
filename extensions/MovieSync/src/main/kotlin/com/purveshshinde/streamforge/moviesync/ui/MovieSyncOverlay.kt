@@ -21,6 +21,8 @@ import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.purveshshinde.streamforge.moviesync.BuildConfig
+import com.purveshshinde.streamforge.moviesync.sync.ChatDeliveryState
+import com.purveshshinde.streamforge.moviesync.sync.RoomChatMessage
 
 /**
  * Le due icone flottanti indipendenti: MAIN (due persone, apre il menu
@@ -125,6 +127,7 @@ class MovieSyncOverlay(
 
     // bolle create, per poter ricolorare TUTTI i messaggi quando cambia il tema
     private val bubbleRefs = mutableListOf<Pair<TextView, Boolean>>()
+    private val chatStatusViews = mutableMapOf<String, TextView>()
     // ultimo mittente della bolla precedente, per raggruppare i messaggi consecutivi
     private var lastGroupSender: String? = null
     // cache dei pref per applicare i cambiamenti anche a chat già costruita
@@ -287,6 +290,7 @@ class MovieSyncOverlay(
         handler.post(tick)
         manager.onBufferingGateChanged = { show -> handler.post { setSpinnerVisible(show) } }
         manager.onChatMessage = { sender, text -> handler.post { onChatReceived(sender, text) } }
+        manager.onChatMessageStateChanged = { msg -> handler.post { updateChatMessageState(msg) } }
         manager.onSystemMessage = { text -> handler.post { appendSystemBubble(text) } }
     }
 
@@ -617,6 +621,15 @@ class MovieSyncOverlay(
             val scroll = panel.getChildAt(1) as ScrollView
             chatScrollView = scroll
             chatMessages = scroll.getChildAt(0) as LinearLayout
+            for (msg in manager.getChatHistory()) {
+                if (msg.system) {
+                    appendSystemBubble(msg.text)
+                } else {
+                    val mine = msg.senderId == manager.myClientId
+                    val senderLabel = if (mine) manager.localDisplayName() else msg.senderName.ifBlank { "Guest" }
+                    appendLocalBubble(senderLabel, msg.text, mine = mine, messageId = msg.id, deliveryState = msg.deliveryState)
+                }
+            }
         }
     }
 
@@ -674,9 +687,14 @@ class MovieSyncOverlay(
         val text = input.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
         val me = manager.localDisplayName()
-        manager.sendChatMessage(text)
-        // The other person receives the text over the socket; we show it locally right away
-        appendLocalBubble(me, text, mine = true)
+        val optimistic = manager.sendChatMessageOptimistic(text)
+        appendLocalBubble(
+            me,
+            text,
+            mine = true,
+            messageId = optimistic?.id,
+            deliveryState = optimistic?.deliveryState ?: ChatDeliveryState.PENDING
+        )
         input.setText("")
         // chiude la tastiera in sicurezza via InputMethodManager: nessun key event
         // che risalirebbe al player (KEYCODE_ENTER toggla play/pausa in CloudStream)
@@ -687,7 +705,35 @@ class MovieSyncOverlay(
         }
     }
 
-    private fun appendLocalBubble(sender: String, text: String, mine: Boolean) {
+    private fun updateChatMessageState(msg: RoomChatMessage) {
+        val statusView = chatStatusViews[msg.id] ?: return
+        when (msg.deliveryState) {
+            ChatDeliveryState.PENDING -> {
+                statusView.text = "Sending…"
+                statusView.setTextColor(0x99FFFFFF.toInt())
+                statusView.visibility = View.VISIBLE
+                statusView.setOnClickListener(null)
+            }
+            ChatDeliveryState.SENT -> {
+                statusView.visibility = View.GONE
+                statusView.setOnClickListener(null)
+            }
+            ChatDeliveryState.FAILED -> {
+                statusView.text = "Failed · Tap to retry"
+                statusView.setTextColor(0xFFFF6B6B.toInt())
+                statusView.visibility = View.VISIBLE
+                statusView.setOnClickListener { manager.retryChatMessage(msg.id) }
+            }
+        }
+    }
+
+    private fun appendLocalBubble(
+        sender: String,
+        text: String,
+        mine: Boolean,
+        messageId: String? = null,
+        deliveryState: ChatDeliveryState = ChatDeliveryState.SENT,
+    ) {
         val list = chatMessages ?: return
         val activity = CommonActivity.activity ?: return
         val theme = chatTheme()
@@ -721,6 +767,23 @@ class MovieSyncOverlay(
             setPadding(dp(activity, 10), dp(activity, 7), dp(activity, 10), dp(activity, 7))
         }
         row.addView(bubble)
+        if (mine && messageId != null) {
+            val statusView = TextView(activity).apply {
+                textSize = 10f
+                setPadding(dp(activity, 6), dp(activity, 1), dp(activity, 6), 0)
+            }
+            row.addView(statusView)
+            chatStatusViews[messageId] = statusView
+            updateChatMessageState(
+                RoomChatMessage(
+                    id = messageId,
+                    senderId = manager.myClientId,
+                    senderName = sender,
+                    text = text,
+                    deliveryState = deliveryState,
+                )
+            )
+        }
         list.addView(row)
         bubbleRefs += bubble to mine
         scrollToBottom()
@@ -772,6 +835,7 @@ class MovieSyncOverlay(
         chatInput = null
         chatSendIcon = null
         bubbleRefs.clear()
+        chatStatusViews.clear()
         lastGroupSender = null
         lastThemeIndex = -1
         lastGlow = null

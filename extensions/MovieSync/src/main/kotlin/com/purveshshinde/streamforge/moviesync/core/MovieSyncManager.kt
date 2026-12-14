@@ -13,7 +13,11 @@ import android.os.Handler
 import android.os.Looper
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CommonActivity.showToast
+import com.purveshshinde.streamforge.moviesync.core.SyncEngine
+import com.purveshshinde.streamforge.moviesync.core.SyncTransport
+import com.purveshshinde.streamforge.moviesync.sync.ChatDeliveryState
 import com.purveshshinde.streamforge.moviesync.sync.JoinParseResult
+import com.purveshshinde.streamforge.moviesync.sync.PlaybackCommandType
 import com.purveshshinde.streamforge.moviesync.sync.RoomChatMessage
 import com.purveshshinde.streamforge.moviesync.sync.RoomCrypto
 import com.purveshshinde.streamforge.moviesync.sync.RoomParticipant
@@ -73,12 +77,6 @@ class MovieSyncManager {
             CloudStreamApp.setKey(PREF_FIREBASE_DB_URL, normalized)
             return normalized
         }
-
-        private const val ECHO_WINDOW_MS = 450L
-        private const val DRIFT_THRESHOLD_MS = 1000L
-        private const val PLAY_STATE_DRIFT_THRESHOLD_MS = 350L
-        private const val SEEK_JUMP_THRESHOLD_MS = 900L
-        private const val SEEK_SEND_DEBOUNCE_MS = 80L
     }
 
     val myClientId: String = UUID.randomUUID().toString()
@@ -109,7 +107,8 @@ class MovieSyncManager {
 
     private var participantsList: List<MovieSyncParticipant> = emptyList()
     private val knownParticipantIds = mutableSetOf<String>()
-    private val seenChatIds = mutableSetOf<String>()
+
+    fun getChatHistory(): List<RoomChatMessage> = engine.getChatHistory()
 
     var myPermissions: ParticipantPermissions = ParticipantPermissions()
         private set
@@ -123,24 +122,57 @@ class MovieSyncManager {
     var onParticipantsChanged: (() -> Unit)? = null
     var onBufferingGateChanged: ((Boolean) -> Unit)? = null
     var onChatMessage: ((sender: String, text: String) -> Unit)? = null
+    var onChatMessageStateChanged: ((RoomChatMessage) -> Unit)? = null
     var onSystemMessage: ((text: String) -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val repo = RoomRepository()
 
-    private var pollJob: Job? = null
-    private var seekDebounceJob: Job? = null
+    private val syncTransport = object : SyncTransport {
+        override fun isSseHealthy(nowMs: Long): Boolean = repo.isSseHealthy(nowMs)
+        override suspend fun updatePlayback(playback: RoomPlayback) = repo.updatePlayback(playback)
+        override suspend fun sendChatMessage(
+            senderId: String,
+            senderName: String,
+            text: String,
+            system: Boolean,
+            messageId: String,
+        ): Boolean = repo.sendChatMessage(senderId, senderName, text, system, messageId)
+        override suspend fun refreshRoomSnapshot(): RoomState? = repo.refreshRoomSnapshot()
+        override suspend fun fetchChatSince(sinceTimestampMs: Long): List<RoomChatMessage> =
+            repo.fetchChatSince(sinceTimestampMs)
+    }
 
-    private var lastAppliedSequence: Long = 0L
-    private var localSequence: Long = 0L
-    private var lastRemoteCommandMs: Long = 0L
+    private val engine = SyncEngine(
+        myClientId = myClientId,
+        player = MovieSyncPlayback,
+        transport = syncTransport,
+        scope = scope,
+    ).apply {
+        localNameProvider = { localDisplayName() }
+        pollIntervalMsProvider = { pollIntervalMs() }
+        onEpisodeHint = { hint -> this@MovieSyncManager.onEpisodeHint?.invoke(hint) }
+        onChatMessageAdded = { msg ->
+            if (msg.senderId != myClientId) {
+                if (msg.system) {
+                    this@MovieSyncManager.onSystemMessage?.invoke(msg.text)
+                } else {
+                    this@MovieSyncManager.onChatMessage?.invoke(msg.senderName.ifBlank { "Guest" }, msg.text)
+                }
+            }
+        }
+        onChatMessageUpdated = { msg ->
+            this@MovieSyncManager.onChatMessageStateChanged?.invoke(msg)
+            if (msg.deliveryState == ChatDeliveryState.FAILED && msg.senderId == myClientId) {
+                showToast("Failed to send chat message")
+            }
+        }
+    }
+
     private var forceNextSync: Boolean = false
     private var hasSeenSelfInRoster: Boolean = false
-
-    private var lastPolledPlaying: Boolean? = null
-    private var lastPolledPositionMs: Long? = null
-    private var lastPolledTitle: String? = null
+    private var hasCompletedInitialSseConnect: Boolean = false
 
     fun localDisplayName(): String {
         val custom = CloudStreamApp.getKey<String>("wp_display_name")?.trim()
@@ -176,9 +208,8 @@ class MovieSyncManager {
         connectionState = ConnectionState.CONNESSIONE_IN_CORSO
         postStatus("Creating room $code...")
 
-        val initialPlayback = captureLocalPlayback(seq = 1L)
-        localSequence = 1L
-        lastAppliedSequence = 1L
+        val initialPlayback = captureLocalPlayback(seq = 1L, commandType = PlaybackCommandType.SYNC)
+        engine.seedSequences(1L)
 
         scope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -227,6 +258,9 @@ class MovieSyncManager {
             }
         }
 
+        if (savedDatabaseUrl().isNullOrBlank()) {
+            saveDatabaseUrl(target.databaseUrl)
+        }
         stopRoomJobs()
         resetRoomTracking()
         role = Role.GUEST
@@ -331,7 +365,7 @@ class MovieSyncManager {
     fun requestResyncNow() {
         if (role == Role.IDLE) return
         if (role == Role.HOST) {
-            val pb = captureLocalPlayback(seq = ++localSequence)
+            val pb = captureLocalPlayback(seq = engine.nextLocalSequence(), commandType = PlaybackCommandType.SYNC)
             scope.launch(Dispatchers.IO) { repo.updatePlayback(pb) }
             mainHandler.post { showToast("Synced room to your playback position") }
         } else {
@@ -359,18 +393,20 @@ class MovieSyncManager {
                     } else null
                 }
                 if (res != null) {
-                    applyRemotePlayback(res, force = true)
+                    engine.applyRemotePlayback(res, force = true)
                 }
             }
         }
     }
 
     fun sendChatMessage(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty() || role == Role.IDLE) return
-        scope.launch(Dispatchers.IO) {
-            repo.sendChatMessage(myClientId, localDisplayName(), clean, system = false)
-        }
+        engine.sendChat(text)
+    }
+
+    fun sendChatMessageOptimistic(text: String): RoomChatMessage? = engine.sendChat(text)
+
+    fun retryChatMessage(messageId: String) {
+        engine.retryChat(messageId)
     }
 
     fun sendPermissionsToGuest(permissions: ParticipantPermissions) {
@@ -417,7 +453,7 @@ class MovieSyncManager {
         }
         MovieSyncPlayback.nextEpisode(localUserAction = true)
         val title = "Next Episode"
-        val pb = captureLocalPlayback(seq = ++localSequence).copy(mediaTitle = title)
+        val pb = captureLocalPlayback(seq = engine.nextLocalSequence(), commandType = PlaybackCommandType.SYNC).copy(mediaTitle = title)
         scope.launch(Dispatchers.IO) {
             repo.updatePlayback(pb)
             repo.sendChatMessage(myClientId, localDisplayName(), "${localDisplayName()} switched episode: $title", system = true)
@@ -430,6 +466,10 @@ class MovieSyncManager {
             deviceId = myClientId,
             onConnected = {
                 connectionState = ConnectionState.CONNESSO
+                if (hasCompletedInitialSseConnect) {
+                    engine.onSseReconnected()
+                }
+                hasCompletedInitialSseConnect = true
             },
             onReconnecting = {
                 connectionState = ConnectionState.RICONNESSIONE_IN_CORSO
@@ -488,6 +528,9 @@ class MovieSyncManager {
         )
         guestPermissions = perms
         myPermissions = if (role == Role.HOST) ParticipantPermissions(true, true, true) else perms
+        engine.canPlayPause = myPermissions.canPlayPause
+        engine.canSeek = myPermissions.canSeek
+        engine.canNextEpisode = myPermissions.canNextEpisode
 
         // 4. Participants roster
         val sorted = state.participants.values.sortedBy { it.joinedAt }
@@ -520,120 +563,37 @@ class MovieSyncManager {
         postStatus(label)
         mainHandler.post { onParticipantsChanged?.invoke() }
 
-        // 5. Playback sync
-        applyRemotePlayback(state.playback, force = forceSync)
-
-        // 6. Chat messages (sorted by timestamp, deduplicated)
-        state.chat.values.sortedBy { it.timestamp }.forEach { msg ->
-            if (seenChatIds.add(msg.id) && msg.senderId != myClientId) {
-                mainHandler.post {
-                    if (msg.system) {
-                        onSystemMessage?.invoke(msg.text)
-                    } else {
-                        onChatMessage?.invoke(msg.senderName.ifBlank { "Guest" }, msg.text)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applyRemotePlayback(remote: RoomPlayback, force: Boolean) {
-        if (remote.sequence <= 0L) return
-        if (!force) {
-            if (remote.actionBy == myClientId) return
-            if (remote.sequence <= lastAppliedSequence) return
-        }
-
-        lastAppliedSequence = maxOf(lastAppliedSequence, remote.sequence)
-        localSequence = maxOf(localSequence, remote.sequence)
-        lastRemoteCommandMs = System.currentTimeMillis()
-
-        val now = System.currentTimeMillis()
-        val expectedPos = if (remote.isPlaying && remote.updatedAt > 0L) {
-            (remote.positionMs + ((now - remote.updatedAt).coerceAtLeast(0L) * remote.playbackSpeed).toLong())
-        } else {
-            remote.positionMs
-        }
-
-        lastPolledPlaying = remote.isPlaying
-        lastPolledPositionMs = expectedPos
-
-        mainHandler.post {
-            val localPlaying = MovieSyncPlayback.getIsPlaying()
-            val localPos = MovieSyncPlayback.getPosition()
-            val playStateChanged = localPlaying != remote.isPlaying
-
-            if (playStateChanged) {
-                if (remote.isPlaying) MovieSyncPlayback.play() else MovieSyncPlayback.pause()
-            }
-
-            if (localPos != null && expectedPos >= 0L) {
-                val drift = abs(localPos - expectedPos)
-                val threshold = if (playStateChanged) PLAY_STATE_DRIFT_THRESHOLD_MS else DRIFT_THRESHOLD_MS
-                if (force || drift > threshold) {
-                    MovieSyncPlayback.seekTo(expectedPos)
-                }
-            }
-
-            if (remote.mediaTitle.isNotBlank() && remote.mediaTitle != lastPolledTitle) {
-                onEpisodeHint?.invoke(remote.mediaTitle)
-            }
-        }
+        // 5. Playback sync & 6. Chat messages via SyncEngine
+        engine.applyRoomSnapshot(state, forceSync = forceSync)
     }
 
     private fun startPollingLoop() {
-        pollJob?.cancel()
-        pollJob = scope.launch {
-            while (isActive && role != Role.IDLE) {
-                delay(pollIntervalMs())
-                val now = System.currentTimeMillis()
-                if (now - lastRemoteCommandMs < ECHO_WINDOW_MS) continue
-
-                val isPlaying = MovieSyncPlayback.getIsPlaying()
-                val posMs = MovieSyncPlayback.getPosition() ?: continue
-                val title = ""
-
-                val prevPlaying = lastPolledPlaying
-                val prevPos = lastPolledPositionMs
-                val prevTitle = lastPolledTitle
-
-                lastPolledPlaying = isPlaying
-                lastPolledPositionMs = posMs
-                lastPolledTitle = title
-
-                if (prevPlaying == null || prevPos == null) continue
-
-                val playChanged = isPlaying != prevPlaying
-                val expectedStep = if (prevPlaying) pollIntervalMs() else 0L
-                val seeked = abs((posMs - prevPos) - expectedStep) > SEEK_JUMP_THRESHOLD_MS
-                val titleChanged = title.isNotBlank() && prevTitle != null && title != prevTitle
-
-                if (!playChanged && !seeked && !titleChanged) continue
-
-                if (role == Role.GUEST) {
-                    if (playChanged && !myPermissions.canPlayPause) continue
-                    if (seeked && !myPermissions.canSeek) continue
-                    if (titleChanged && !myPermissions.canNextEpisode) continue
+        MovieSyncPlayback.attachPlayerListener(
+            onPlayWhenReadyChanged = { playWhenReady ->
+                if (role != Role.IDLE) {
+                    engine.onLocalPlayWhenReadyChanged(playWhenReady)
                 }
-
-                if (seeked) {
-                    seekDebounceJob?.cancel()
-                    seekDebounceJob = scope.launch {
-                        delay(SEEK_SEND_DEBOUNCE_MS)
-                        val pb = captureLocalPlayback(seq = ++localSequence)
-                        withContext(Dispatchers.IO) { repo.updatePlayback(pb) }
-                    }
-                } else {
-                    val pb = captureLocalPlayback(seq = ++localSequence)
-                    launch(Dispatchers.IO) { repo.updatePlayback(pb) }
+            },
+            onSeek = { positionMs ->
+                if (role != Role.IDLE) {
+                    engine.onLocalSeek(positionMs)
                 }
-            }
-        }
+            },
+            onStateChanged = { kind ->
+                mainHandler.post {
+                    onBufferingGateChanged?.invoke(kind == PlaybackStateKind.BUFFERING)
+                }
+            },
+        )
+        engine.startLoops { role != Role.IDLE }
     }
 
-    private fun captureLocalPlayback(seq: Long): RoomPlayback {
+    private fun captureLocalPlayback(
+        seq: Long,
+        commandType: PlaybackCommandType = PlaybackCommandType.SYNC,
+    ): RoomPlayback {
         return RoomPlayback(
-            isPlaying = MovieSyncPlayback.getIsPlaying(),
+            isPlaying = MovieSyncPlayback.getPlayWhenReady(),
             positionMs = MovieSyncPlayback.getPosition() ?: 0L,
             updatedAt = System.currentTimeMillis(),
             playbackSpeed = 1.0,
@@ -642,27 +602,22 @@ class MovieSyncManager {
             seasonIndex = 0,
             actionBy = myClientId,
             sequence = seq,
+            commandId = UUID.randomUUID().toString(),
+            commandType = commandType.name,
         )
     }
 
     private fun stopRoomJobs() {
-        pollJob?.cancel()
-        pollJob = null
-        seekDebounceJob?.cancel()
-        seekDebounceJob = null
+        MovieSyncPlayback.detachPlayerListener()
+        engine.stopLoops()
     }
 
     private fun resetRoomTracking() {
-        lastAppliedSequence = 0L
-        localSequence = 0L
-        lastRemoteCommandMs = 0L
+        engine.reset()
         forceNextSync = false
         hasSeenSelfInRoster = false
+        hasCompletedInitialSseConnect = false
         knownParticipantIds.clear()
-        seenChatIds.clear()
-        lastPolledPlaying = null
-        lastPolledPositionMs = null
-        lastPolledTitle = null
     }
 
     private fun postStatus(text: String) {

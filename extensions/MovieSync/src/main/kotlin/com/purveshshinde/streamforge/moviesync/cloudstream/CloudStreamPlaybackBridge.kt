@@ -21,6 +21,23 @@ class CloudStreamPlaybackBridge : MovieSyncPlaybackBridge {
 
     override fun getIsPlaying(): Boolean = PlayerAccess.currentPlayer()?.getIsPlaying() ?: false
 
+    override fun getPlayWhenReady(): Boolean =
+        PlayerViewObserver.getPlayWhenReady() ?: getIsPlaying()
+
+    override fun getPlaybackStateKind(): PlaybackStateKind =
+        PlayerViewObserver.getPlaybackStateKind()
+            ?: if (getIsPlaying()) PlaybackStateKind.READY else PlaybackStateKind.IDLE
+
+    override fun attachPlayerListener(
+        onPlayWhenReadyChanged: (Boolean) -> Unit,
+        onSeek: (Long) -> Unit,
+        onStateChanged: (PlaybackStateKind) -> Unit,
+    ): Boolean = PlayerViewObserver.attach(onPlayWhenReadyChanged, onSeek, onStateChanged)
+
+    override fun detachPlayerListener() {
+        PlayerViewObserver.detach()
+    }
+
     override fun getPosition(): Long? = PlayerAccess.currentPlayer()?.getPosition()
 
     override fun seekTo(positionMs: Long) {

@@ -6,7 +6,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
 
 class RoomRepository(
@@ -24,6 +27,16 @@ class RoomRepository(
     private var currentRoomKey: SecretKey? = null
     private var rootJson: JSONObject = JSONObject()
     private var heartbeatJob: Job? = null
+    private val snapshotInFlight = AtomicBoolean(false)
+    private val playbackWriteMutex = Mutex()
+
+    @Volatile
+    private var lastPlaybackEtag: String? = null
+
+    fun isSseHealthy(nowMs: Long = System.currentTimeMillis()): Boolean = client.isHealthy(nowMs)
+
+    val lastSseNetworkActivityMs: Long
+        get() = client.lastNetworkActivityMs
 
     private fun roomUrl(suffix: String = ""): String {
         val db = currentDatabaseUrl ?: error("No active Firebase database URL")
@@ -104,6 +117,7 @@ class RoomRepository(
             currentRoomCode = code
             currentRoomKey = secretKey
             rootJson = payload
+            lastPlaybackEtag = null
         }
         code
     }
@@ -166,6 +180,7 @@ class RoomRepository(
             currentRoomCode = code
             currentRoomKey = secretKey
             rootJson = roomObj
+            lastPlaybackEtag = null
         }
         parseRoomState(roomObj, secretKey)
     }
@@ -271,6 +286,7 @@ class RoomRepository(
             currentRoomCode = null
             currentRoomKey = null
             rootJson = JSONObject()
+            lastPlaybackEtag = null
         }
     }
 
@@ -290,6 +306,7 @@ class RoomRepository(
             currentRoomCode = null
             currentRoomKey = null
             rootJson = JSONObject()
+            lastPlaybackEtag = null
         }
     }
 
@@ -302,13 +319,56 @@ class RoomRepository(
             currentRoomCode = null
             currentRoomKey = null
             rootJson = JSONObject()
+            lastPlaybackEtag = null
         }
     }
 
     suspend fun updatePlayback(playback: RoomPlayback) {
-        val url = runCatching { roomUrl("playback") }.getOrNull() ?: return
-        val key = synchronized(stateLock) { currentRoomKey } ?: return
-        client.putJson(url, playbackToJson(playback, key).toString())
+        playbackWriteMutex.withLock {
+            val url = runCatching { roomUrl("playback") }.getOrNull() ?: return
+            val key = synchronized(stateLock) { currentRoomKey } ?: return
+            var candidate = playback
+            var etag = lastPlaybackEtag
+
+            for (attempt in 0 until 3) {
+                if (etag == null) {
+                    val (getCode, getBody, fetchedEtag) = runCatching { client.getJsonWithEtag(url) }
+                        .getOrDefault(Triple(0, "", null))
+                    if (getCode in 200..299) {
+                        etag = fetchedEtag
+                        val serverSeq = runCatching { JSONObject(getBody).optLong("sequence", 0L) }.getOrDefault(0L)
+                        if (serverSeq >= candidate.sequence) {
+                            candidate = candidate.copy(sequence = serverSeq + 1L)
+                        }
+                    }
+                }
+
+                val (putCode, _, newEtag) = runCatching {
+                    client.putJsonWithEtag(url, playbackToJson(candidate, key).toString(), etag)
+                }.getOrDefault(Triple(0, "", null))
+
+                if (putCode in 200..299) {
+                    lastPlaybackEtag = newEtag ?: etag
+                    return
+                }
+                if (putCode == 412 && attempt < 2) {
+                    // Concurrent write collision: re-read latest server sequence & ETag and retry
+                    etag = null
+                    val (getCode, getBody, fetchedEtag) = runCatching { client.getJsonWithEtag(url) }
+                        .getOrDefault(Triple(0, "", null))
+                    if (getCode in 200..299) {
+                        etag = fetchedEtag
+                        val serverSeq = runCatching { JSONObject(getBody).optLong("sequence", 0L) }.getOrDefault(0L)
+                        candidate = candidate.copy(sequence = maxOf(candidate.sequence + 1L, serverSeq + 1L))
+                    } else {
+                        candidate = candidate.copy(sequence = candidate.sequence + 1L)
+                    }
+                    continue
+                }
+                lastPlaybackEtag = null
+                return
+            }
+        }
     }
 
     suspend fun updatePermissions(permissions: RoomPermissions) {
@@ -339,9 +399,15 @@ class RoomRepository(
         client.patchJson(newHostUrl, JSONObject().put("isHost", true).toString())
     }
 
-    suspend fun sendChatMessage(senderId: String, senderName: String, text: String, system: Boolean = false) {
-        val url = runCatching { roomUrl("chat") }.getOrNull() ?: return
-        val key = synchronized(stateLock) { currentRoomKey } ?: return
+    suspend fun sendChatMessage(
+        senderId: String,
+        senderName: String,
+        text: String,
+        system: Boolean = false,
+        messageId: String = java.util.UUID.randomUUID().toString(),
+    ): Boolean {
+        val url = runCatching { roomUrl("chat/$messageId") }.getOrNull() ?: return false
+        val key = synchronized(stateLock) { currentRoomKey } ?: return false
         val sensitive = JSONObject().apply {
             put("senderName", senderName)
             put("text", text)
@@ -349,10 +415,73 @@ class RoomRepository(
         }.toString()
         val body = JSONObject().apply {
             put("senderId", senderId)
-            put("timestamp", System.currentTimeMillis())
+            put("timestamp", JSONObject().put(".sv", "timestamp"))
             put("payload", RoomCrypto.encrypt(key, sensitive))
         }.toString()
-        client.postJson(url, body)
+        val (status, _) = runCatching { client.putJson(url, body) }.getOrDefault(0 to "")
+        return status in 200..299
+    }
+
+    suspend fun fetchChatSince(sinceTimestampMs: Long): List<RoomChatMessage> {
+        val baseChatUrl = runCatching { roomUrl("chat") }.getOrNull() ?: return emptyList()
+        val key = synchronized(stateLock) { currentRoomKey } ?: return emptyList()
+        val queryUrl = if (sinceTimestampMs > 0L) {
+            "$baseChatUrl?orderBy=%22timestamp%22&startAt=$sinceTimestampMs"
+        } else {
+            "$baseChatUrl?orderBy=%22timestamp%22&limitToLast=200"
+        }
+        var (status, body) = runCatching { client.getJson(queryUrl) }.getOrDefault(0 to "")
+        // Fallback to full /chat.json if RTDB rules lack .indexOn: ["timestamp"]
+        if (status !in 200..299) {
+            val fallback = runCatching { client.getJson(baseChatUrl) }.getOrDefault(0 to "")
+            status = fallback.first
+            body = fallback.second
+        }
+        if (status !in 200..299 || body.isBlank() || body.trim() == "null") return emptyList()
+        val chatObj = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<RoomChatMessage>()
+        val keys = chatObj.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val c = chatObj.optJSONObject(id) ?: continue
+            val plain = RoomCrypto.decrypt(key, c.optString("payload")) ?: continue
+            val payloadJson = runCatching { JSONObject(plain) }.getOrNull() ?: continue
+            out.add(
+                RoomChatMessage(
+                    id = id,
+                    senderId = c.optString("senderId"),
+                    senderName = payloadJson.optString("senderName"),
+                    text = payloadJson.optString("text"),
+                    timestamp = c.optLong("timestamp", 0L),
+                    system = payloadJson.optBoolean("system", false),
+                )
+            )
+        }
+        return out.sortedWith(compareBy({ it.timestamp }, { it.id }))
+    }
+
+    suspend fun refreshRoomSnapshot(): RoomState? {
+        if (!snapshotInFlight.compareAndSet(false, true)) return null
+        return try {
+            val url = runCatching { roomUrl() }.getOrNull() ?: return null
+            val (status, body) = runCatching { client.getJson(url) }.getOrDefault(0 to "")
+            if (status !in 200..299 || body.isBlank() || body.trim() == "null") return null
+            val obj = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            synchronized(stateLock) {
+                // Only replace rootJson if snapshot is not stale relative to current playback sequence
+                val currentSeq = rootJson.optJSONObject("playback")?.optLong("sequence", 0L) ?: 0L
+                val snapSeq = obj.optJSONObject("playback")?.optLong("sequence", 0L) ?: 0L
+                if (snapSeq >= currentSeq) {
+                    rootJson = obj
+                } else {
+                    // Merge chat & participants even if playback is older
+                    obj.optJSONObject("chat")?.let { rootJson.put("chat", it) }
+                }
+                parseRoomState(rootJson, currentRoomKey)
+            }
+        } finally {
+            snapshotInFlight.set(false)
+        }
     }
 
     private fun applyPutLocked(path: String, rawData: Any?) {
@@ -422,6 +551,8 @@ class RoomRepository(
                 seasonIndex = decryptedPb.optInt("seasonIndex", 0),
                 actionBy = pbObj.optString("actionBy"),
                 sequence = pbObj.optLong("sequence", 0L),
+                commandId = pbObj.optString("commandId"),
+                commandType = pbObj.optString("commandType"),
             )
         } else {
             RoomPlayback()
@@ -485,6 +616,8 @@ class RoomRepository(
         return JSONObject().apply {
             put("actionBy", p.actionBy)
             put("sequence", p.sequence)
+            if (p.commandId.isNotBlank()) put("commandId", p.commandId)
+            if (p.commandType.isNotBlank()) put("commandType", p.commandType)
             put("payload", RoomCrypto.encrypt(key, sensitive))
         }
     }

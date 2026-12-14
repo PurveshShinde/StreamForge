@@ -16,9 +16,13 @@ dependencies {
     compileOnly("androidx.compose.material3:material3:1.2.1")
     compileOnly("androidx.compose.ui:ui:1.6.7")
     compileOnly("androidx.compose.runtime:runtime:1.6.7")
+    testImplementation("androidx.compose.runtime:runtime:1.6.7")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    testImplementation("org.json:json:20240303")
 }
 
-version = 1
+version = 2
 
 android {
     namespace = "com.purveshshinde.streamforge.moviesync"
