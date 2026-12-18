@@ -26,6 +26,7 @@ import com.purveshshinde.streamforge.moviesync.sync.RoomPlayback
 import com.purveshshinde.streamforge.moviesync.sync.RoomRepository
 import com.purveshshinde.streamforge.moviesync.sync.RoomState
 import com.purveshshinde.streamforge.moviesync.sync.RoomUrlHelper
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,7 +127,12 @@ class MovieSyncManager {
     var onSystemMessage: ((text: String) -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, err ->
+        val msg = err.message ?: "MovieSync sync error"
+        postStatus(msg)
+        mainHandler.post { runCatching { showToast(msg) } }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + scopeExceptionHandler)
     private val repo = RoomRepository()
 
     private val syncTransport = object : SyncTransport {
@@ -275,14 +281,29 @@ class MovieSyncManager {
                 repo.joinRoom(target.databaseUrl, target.roomCode, target.roomKey, myClientId, localDisplayName())
             }
             res.onSuccess { initialState ->
-                hasSeenSelfInRoster = true
-                connectionState = ConnectionState.CONNESSO
-                applyRoomState(initialState, forceSync = true)
-                scope.launch(Dispatchers.IO) {
-                    repo.sendChatMessage(myClientId, localDisplayName(), "${localDisplayName()} joined the room", system = true)
+                runCatching {
+                    hasSeenSelfInRoster = true
+                    connectionState = ConnectionState.CONNESSO
+                    applyRoomState(initialState, forceSync = true)
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            repo.sendChatMessage(myClientId, localDisplayName(), "${localDisplayName()} joined the room", system = true)
+                        }
+                    }
+                    startFirebaseStream()
+                    startPollingLoop()
+                }.onFailure { err ->
+                    stopRoomJobs()
+                    resetRoomTracking()
+                    role = Role.IDLE
+                    currentPin = null
+                    currentRoomKey = null
+                    currentDatabaseUrl = null
+                    connectionState = ConnectionState.DISCONNESSO
+                    val msg = err.message ?: "Failed to initialize room session"
+                    postStatus(msg)
+                    mainHandler.post { showToast(msg) }
                 }
-                startFirebaseStream()
-                startPollingLoop()
             }.onFailure { err ->
                 role = Role.IDLE
                 currentPin = null
@@ -465,33 +486,45 @@ class MovieSyncManager {
             scope = scope,
             deviceId = myClientId,
             onConnected = {
-                connectionState = ConnectionState.CONNESSO
-                if (hasCompletedInitialSseConnect) {
-                    engine.onSseReconnected()
+                mainHandler.post {
+                    if (role == Role.IDLE) return@post
+                    connectionState = ConnectionState.CONNESSO
+                    if (hasCompletedInitialSseConnect) {
+                        engine.onSseReconnected()
+                    }
+                    hasCompletedInitialSseConnect = true
                 }
-                hasCompletedInitialSseConnect = true
             },
             onReconnecting = {
-                connectionState = ConnectionState.RICONNESSIONE_IN_CORSO
+                mainHandler.post {
+                    if (role != Role.IDLE) {
+                        connectionState = ConnectionState.RICONNESSIONE_IN_CORSO
+                    }
+                }
             },
             onStateChanged = { state ->
-                applyRoomState(state, forceSync = forceNextSync)
-                forceNextSync = false
+                mainHandler.post {
+                    if (role == Role.IDLE) return@post
+                    runCatching {
+                        applyRoomState(state, forceSync = forceNextSync)
+                        forceNextSync = false
+                    }
+                }
             },
             onRoomDeleted = {
-                stopRoomJobs()
-                role = Role.IDLE
-                currentPin = null
-                currentRoomKey = null
-                currentDatabaseUrl = null
-                currentHostCid = null
-                peerPresent = false
-                roomLocked = false
-                participantsList = emptyList()
-                connectionState = ConnectionState.DISCONNESSO
-                resetRoomTracking()
-                postStatus("Host ended the Movie Sync")
                 mainHandler.post {
+                    stopRoomJobs()
+                    role = Role.IDLE
+                    currentPin = null
+                    currentRoomKey = null
+                    currentDatabaseUrl = null
+                    currentHostCid = null
+                    peerPresent = false
+                    roomLocked = false
+                    participantsList = emptyList()
+                    connectionState = ConnectionState.DISCONNESSO
+                    resetRoomTracking()
+                    postStatus("Host ended the Movie Sync")
                     showToast("Host ended the Movie Sync")
                     onPeerConnected?.invoke(false)
                     onParticipantsChanged?.invoke()

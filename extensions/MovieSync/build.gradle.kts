@@ -22,7 +22,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
-version = 2
+version = 3
 
 android {
     namespace = "com.purveshshinde.streamforge.moviesync"

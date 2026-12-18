@@ -17,25 +17,40 @@ import com.lagradost.cloudstream3.ui.player.PlayerEventSource
  */
 class CloudStreamPlaybackBridge : MovieSyncPlaybackBridge {
 
+    private val hasMedia3View: Boolean by lazy {
+        runCatching {
+            Class.forName("androidx.media3.ui.PlayerView")
+            Class.forName("androidx.media3.common.Player")
+            true
+        }.getOrDefault(false)
+    }
+
     override fun isPlayerScreenActive(): Boolean = PlayerAccess.isPlayerScreenActive()
 
     override fun getIsPlaying(): Boolean = PlayerAccess.currentPlayer()?.getIsPlaying() ?: false
 
     override fun getPlayWhenReady(): Boolean =
-        PlayerViewObserver.getPlayWhenReady() ?: getIsPlaying()
+        (if (hasMedia3View) runCatching { PlayerViewObserver.getPlayWhenReady() }.getOrNull() else null)
+            ?: getIsPlaying()
 
     override fun getPlaybackStateKind(): PlaybackStateKind =
-        PlayerViewObserver.getPlaybackStateKind()
+        (if (hasMedia3View) runCatching { PlayerViewObserver.getPlaybackStateKind() }.getOrNull() else null)
             ?: if (getIsPlaying()) PlaybackStateKind.READY else PlaybackStateKind.IDLE
 
     override fun attachPlayerListener(
         onPlayWhenReadyChanged: (Boolean) -> Unit,
         onSeek: (Long) -> Unit,
         onStateChanged: (PlaybackStateKind) -> Unit,
-    ): Boolean = PlayerViewObserver.attach(onPlayWhenReadyChanged, onSeek, onStateChanged)
+    ): Boolean {
+        if (!hasMedia3View) return false
+        return runCatching {
+            PlayerViewObserver.attach(onPlayWhenReadyChanged, onSeek, onStateChanged)
+        }.getOrDefault(false)
+    }
 
     override fun detachPlayerListener() {
-        PlayerViewObserver.detach()
+        if (!hasMedia3View) return
+        runCatching { PlayerViewObserver.detach() }
     }
 
     override fun getPosition(): Long? = PlayerAccess.currentPlayer()?.getPosition()

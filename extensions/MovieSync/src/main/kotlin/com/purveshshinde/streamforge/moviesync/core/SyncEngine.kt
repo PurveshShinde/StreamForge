@@ -7,6 +7,7 @@ import com.purveshshinde.streamforge.moviesync.sync.PlaybackCommandType
 import com.purveshshinde.streamforge.moviesync.sync.RoomChatMessage
 import com.purveshshinde.streamforge.moviesync.sync.RoomPlayback
 import com.purveshshinde.streamforge.moviesync.sync.RoomState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +138,12 @@ class SyncEngine(
         pollJob = scope.launch(mainDispatcher) {
             while (isActive && isActiveCheck()) {
                 delay(pollIntervalMsProvider())
-                tickOnce()
+                try {
+                    tickOnce()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -161,6 +167,9 @@ class SyncEngine(
                         transport.refreshRoomSnapshot()?.let { snap ->
                             applyRoomSnapshot(snap, forceSync = false)
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
                     } finally {
                         fallbackInFlight.set(false)
                     }
@@ -340,7 +349,7 @@ class SyncEngine(
             }
         }
 
-        scope.launch(mainDispatcher) { executeBlock() }
+        scope.launch(mainDispatcher) { runCatching { executeBlock() } }
         return true
     }
 
@@ -362,7 +371,7 @@ class SyncEngine(
                     if (idx >= 0 && chatHistoryList[idx].deliveryState != ChatDeliveryState.SENT) {
                         val confirmed = msg.copy(deliveryState = ChatDeliveryState.SENT)
                         chatHistoryList[idx] = confirmed
-                        scope.launch(mainDispatcher) { onChatMessageUpdated?.invoke(confirmed) }
+                        scope.launch(mainDispatcher) { runCatching { onChatMessageUpdated?.invoke(confirmed) } }
                     }
                     false
                 } else {
@@ -374,7 +383,7 @@ class SyncEngine(
                 }
             }
             if (isNew && msg.senderId != myClientId) {
-                scope.launch(mainDispatcher) { onChatMessageAdded?.invoke(msg) }
+                scope.launch(mainDispatcher) { runCatching { onChatMessageAdded?.invoke(msg) } }
             }
         }
     }
@@ -419,13 +428,15 @@ class SyncEngine(
 
     private fun deliverChat(msg: RoomChatMessage) {
         scope.launch(ioDispatcher) {
-            val ok = transport.sendChatMessage(
-                senderId = msg.senderId,
-                senderName = msg.senderName,
-                text = msg.text,
-                system = msg.system,
-                messageId = msg.id,
-            )
+            val ok = runCatching {
+                transport.sendChatMessage(
+                    senderId = msg.senderId,
+                    senderName = msg.senderName,
+                    text = msg.text,
+                    system = msg.system,
+                    messageId = msg.id,
+                )
+            }.getOrDefault(false)
             val newState = if (ok) ChatDeliveryState.SENT else ChatDeliveryState.FAILED
             val updated = synchronized(stateLock) {
                 val idx = chatHistoryList.indexOfFirst { it.id == msg.id }
@@ -436,7 +447,7 @@ class SyncEngine(
                 } else null
             }
             if (updated != null) {
-                scope.launch(mainDispatcher) { onChatMessageUpdated?.invoke(updated) }
+                scope.launch(mainDispatcher) { runCatching { onChatMessageUpdated?.invoke(updated) } }
             }
         }
     }
@@ -451,6 +462,9 @@ class SyncEngine(
                 if (missed.isNotEmpty()) {
                     ingestChatMessages(missed)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
             } finally {
                 reconnectFetchInFlight.set(false)
             }

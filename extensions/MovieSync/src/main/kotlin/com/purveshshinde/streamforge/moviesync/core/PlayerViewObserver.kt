@@ -67,17 +67,19 @@ object PlayerViewObserver {
         detach()
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                onPlayWhenReadyChanged(playWhenReady)
+                runCatching { onPlayWhenReadyChanged(playWhenReady) }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                val kind = when (playbackState) {
-                    Player.STATE_BUFFERING -> PlaybackStateKind.BUFFERING
-                    Player.STATE_READY -> PlaybackStateKind.READY
-                    Player.STATE_ENDED -> PlaybackStateKind.ENDED
-                    else -> PlaybackStateKind.IDLE
+                runCatching {
+                    val kind = when (playbackState) {
+                        Player.STATE_BUFFERING -> PlaybackStateKind.BUFFERING
+                        Player.STATE_READY -> PlaybackStateKind.READY
+                        Player.STATE_ENDED -> PlaybackStateKind.ENDED
+                        else -> PlaybackStateKind.IDLE
+                    }
+                    onStateChanged(kind)
                 }
-                onStateChanged(kind)
             }
 
             override fun onPositionDiscontinuity(
@@ -85,15 +87,17 @@ object PlayerViewObserver {
                 newPosition: Player.PositionInfo,
                 reason: Int,
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    onSeek(newPosition.positionMs)
+                runCatching {
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                        onSeek(newPosition.positionMs)
+                    }
                 }
             }
         }
         val detachWatcher = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
-                detach()
+                runCatching { detach() }
             }
         }
         return runCatching {
