@@ -15,23 +15,6 @@ data class RoomPermissions(
     val allowGuestEpisodeChange: Boolean = true,
 )
 
-enum class PlaybackCommandType {
-    PLAY,
-    PAUSE,
-    SEEK,
-    SYNC;
-
-    companion object {
-        fun fromWire(raw: String?, isPlaying: Boolean): PlaybackCommandType = when (raw?.uppercase()) {
-            "PLAY" -> PLAY
-            "PAUSE" -> PAUSE
-            "SEEK" -> SEEK
-            "SYNC" -> SYNC
-            else -> if (isPlaying) PLAY else PAUSE
-        }
-    }
-}
-
 data class RoomPlayback(
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -42,8 +25,6 @@ data class RoomPlayback(
     val seasonIndex: Int = 0,
     val actionBy: String = "",
     val sequence: Long = 0L,
-    val commandId: String = "",
-    val commandType: String = "",
 )
 
 data class RoomParticipant(
@@ -54,12 +35,6 @@ data class RoomParticipant(
     val lastSeen: Long = 0L,
 )
 
-enum class ChatDeliveryState {
-    PENDING,
-    SENT,
-    FAILED,
-}
-
 data class RoomChatMessage(
     val id: String,
     val senderId: String = "",
@@ -67,7 +42,6 @@ data class RoomChatMessage(
     val text: String = "",
     val timestamp: Long = 0L,
     val system: Boolean = false,
-    val deliveryState: ChatDeliveryState = ChatDeliveryState.SENT,
 )
 
 data class RoomState(
@@ -101,79 +75,55 @@ object RoomUrlHelper {
         }
 
     fun normalizeDatabaseUrl(rawUrl: String?): String? {
-        val trimmed = rawUrl
-            ?.replace(Regex("""[\u200B-\u200D\uFEFF]"""), "")
-            ?.trim()
-            .orEmpty()
+        val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isBlank()) return null
         val withoutFragment = trimmed.substringBefore('#').trim().trimEnd('/')
-        val withScheme = when {
-            withoutFragment.startsWith("https://", ignoreCase = true) ->
-                "https://" + withoutFragment.substring(8)
-            withoutFragment.startsWith("http://", ignoreCase = true) ->
-                "https://" + withoutFragment.substring(7)
-            withoutFragment.contains(".firebaseio.com", ignoreCase = true) ||
-                withoutFragment.contains(".firebasedatabase.app", ignoreCase = true) ->
-                "https://$withoutFragment"
-            else -> return null
-        }
-        val hostPart = withScheme.removePrefix("https://").substringBefore('/')
-        if (hostPart.isBlank() || hostPart.contains(' ') || !hostPart.contains('.')) return null
+        if (!withoutFragment.startsWith("https://", ignoreCase = true)) return null
+        val hostPart = withoutFragment.removePrefix("https://").removePrefix("HTTPS://")
+        if (hostPart.isBlank() || hostPart.contains(' ')) return null
         return "https://$hostPart"
     }
 
     /**
-     * Parses any of:
-     * - Full invite link: `https://<db-host>#ROOM_CODE:KEY` (even if wrapped in share text or URL-encoded)
-     * - Scheme-less host link: `<db-host>#ROOM_CODE:KEY`
-     * - Fragment or code+key paired with [savedDatabaseUrl]: `#ROOM_CODE:KEY`, `ROOM_CODE:KEY`, `ROOM_CODE KEY`
+     * Parses either:
+     * - Combined `https://<db-host>#ROOM_CODE:KEY`
+     * - `ROOM_CODE:KEY` paired with [savedDatabaseUrl]
      */
     fun parseJoinInputWithReason(rawInput: String, savedDatabaseUrl: String?): JoinParseResult {
-        val cleaned = rawInput
-            .replace(Regex("""[\u200B-\u200D\uFEFF]"""), "")
-            .trim()
-        if (cleaned.isBlank()) {
-            return JoinParseResult.Error("Enter ROOM_CODE:KEY or https://...#ROOM_CODE:KEY")
+        val trimmed = rawInput.trim()
+        if (trimmed.isBlank()) {
+            return JoinParseResult.Error("Enter ROOM_CODE or https://...#ROOM_CODE")
         }
-
-        val normalized = cleaned
-            .replace("%23", "#", ignoreCase = true)
-            .replace("%3A", ":", ignoreCase = true)
-            .replace("%3D", "=", ignoreCase = true)
-
-        val extracted = Regex("""(?:https?://[^\s]+#[^\s]+|[A-Za-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)[^\s]*#[^\s]+)""", RegexOption.IGNORE_CASE)
-            .find(normalized)?.value
-            ?: Regex("""#?[A-Za-z0-9]{6}[:/\s-][A-Za-z0-9_+/=-]{20,}""").find(normalized)?.value
-            ?: normalized
 
         val dbPart: String
         val fragmentPart: String
-        if (extracted.contains('#')) {
-            val beforeHash = extracted.substringBefore('#').trim()
-            fragmentPart = extracted.substringAfter('#').trim()
-            dbPart = if (beforeHash.isBlank()) {
-                normalizeDatabaseUrl(savedDatabaseUrl)
-                    ?: return JoinParseResult.Error("Save your Firebase server URL or paste https://...#ROOM_CODE:KEY")
-            } else {
-                normalizeDatabaseUrl(beforeHash)
-                    ?: return JoinParseResult.Error("Invalid Firebase https:// URL in invite link")
-            }
+        if (trimmed.contains('#')) {
+            dbPart = normalizeDatabaseUrl(trimmed.substringBefore('#'))
+                ?: return JoinParseResult.Error("Invalid Firebase https:// URL in invite link")
+            fragmentPart = trimmed.substringAfter('#').trim()
         } else {
             dbPart = normalizeDatabaseUrl(savedDatabaseUrl)
-                ?: return JoinParseResult.Error("Save your Firebase server URL or paste https://...#ROOM_CODE:KEY")
-            fragmentPart = extracted
+                ?: return JoinParseResult.Error("Save your Firebase server URL or paste https://...#ROOM_CODE")
+            fragmentPart = trimmed
         }
 
-        val sepMatch = Regex("""^([A-Za-z0-9]{6})\s*[:/\-\s]\s*([A-Za-z0-9_+/=-]+)$""").find(fragmentPart)
-            ?: return JoinParseResult.Error("Encrypted room key missing. Use ROOM_CODE:KEY or https://...#ROOM_CODE:KEY")
-
-        val codePart = sepMatch.groupValues[1].trim().uppercase()
-        val keyPart = sepMatch.groupValues[2].trim()
-        if (!isValidRoomCode(codePart)) {
-            return JoinParseResult.Error("Invalid 6-character room code")
-        }
-        if (RoomCrypto.decodeKey(keyPart) == null) {
-            return JoinParseResult.Error("Invalid encrypted room key")
+        val codePart: String
+        val keyPart: String
+        if (fragmentPart.contains(':')) {
+            codePart = fragmentPart.substringBefore(':').trim().uppercase()
+            keyPart = fragmentPart.substringAfter(':').trim()
+            if (!isValidRoomCode(codePart)) {
+                return JoinParseResult.Error("Invalid 6-character room code")
+            }
+            if (RoomCrypto.decodeKey(keyPart) == null) {
+                return JoinParseResult.Error("Invalid encrypted room key")
+            }
+        } else {
+            codePart = fragmentPart.trim().uppercase()
+            if (!isValidRoomCode(codePart)) {
+                return JoinParseResult.Error("Invalid 6-character room code")
+            }
+            keyPart = RoomCrypto.deriveKeyFromRoomCode(codePart)
         }
         return JoinParseResult.Success(RoomConnectionTarget(dbPart, codePart, keyPart))
     }

@@ -117,38 +117,6 @@ class NuvioPlaybackBridge : MovieSyncPlaybackBridge {
         return state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
     }
 
-    override fun getPlayWhenReady(): Boolean {
-        player()?.let { return it.playWhenReady }
-        return getIsPlaying()
-    }
-
-    override fun getPlaybackStateKind(): PlaybackStateKind {
-        player()?.let { p ->
-            return when (p.playbackState) {
-                Player.STATE_BUFFERING -> PlaybackStateKind.BUFFERING
-                Player.STATE_READY -> PlaybackStateKind.READY
-                Player.STATE_ENDED -> PlaybackStateKind.ENDED
-                else -> PlaybackStateKind.IDLE
-            }
-        }
-        val state = controller()?.playbackState?.state ?: return PlaybackStateKind.IDLE
-        return when (state) {
-            PlaybackState.STATE_BUFFERING -> PlaybackStateKind.BUFFERING
-            PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED -> PlaybackStateKind.READY
-            else -> PlaybackStateKind.IDLE
-        }
-    }
-
-    override fun attachPlayerListener(
-        onPlayWhenReadyChanged: (Boolean) -> Unit,
-        onSeek: (Long) -> Unit,
-        onStateChanged: (PlaybackStateKind) -> Unit,
-    ): Boolean = PlayerViewObserver.attach(onPlayWhenReadyChanged, onSeek, onStateChanged)
-
-    override fun detachPlayerListener() {
-        PlayerViewObserver.detach()
-    }
-
     override fun getPosition(): Long? {
         player()?.let { return it.currentPosition }
         return controller()?.playbackState?.position

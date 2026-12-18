@@ -42,7 +42,7 @@ class FirebaseSyncClient {
 
     private val sseClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -52,22 +52,6 @@ class FirebaseSyncClient {
     @Volatile
     private var activeCall: Call? = null
 
-    @Volatile
-    var isSseConnected: Boolean = false
-        private set
-
-    @Volatile
-    var lastNetworkActivityMs: Long = 0L
-        private set
-
-    @Volatile
-    var lastAppEventMs: Long = 0L
-        private set
-
-    fun isHealthy(nowMs: Long = System.currentTimeMillis(), staleThresholdMs: Long = 45_000L): Boolean {
-        return isSseConnected && lastNetworkActivityMs > 0L && (nowMs - lastNetworkActivityMs) <= staleThresholdMs
-    }
-
     suspend fun getJson(url: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).get().build()
         restClient.newCall(req).execute().use { res ->
@@ -75,37 +59,12 @@ class FirebaseSyncClient {
         }
     }
 
-    suspend fun getJsonWithEtag(url: String): Triple<Int, String, String?> = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(url)
-            .header("X-Firebase-ETag", "true")
-            .get()
-            .build()
-        restClient.newCall(req).execute().use { res ->
-            Triple(res.code, res.body.string(), res.header("ETag"))
-        }
-    }
-
     suspend fun putJson(url: String, jsonBody: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).put(jsonBody.toRequestBody(JSON_MEDIA_TYPE)).build()
         restClient.newCall(req).execute().use { res ->
-            res.code to res.body.string()
+            res.code to (res.body?.string().orEmpty())
         }
     }
-
-    suspend fun putJsonWithEtag(url: String, jsonBody: String, etag: String?): Triple<Int, String, String?> =
-        withContext(Dispatchers.IO) {
-            val builder = Request.Builder()
-                .url(url)
-                .header("X-Firebase-ETag", "true")
-                .put(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
-            if (!etag.isNullOrBlank()) {
-                builder.header("If-Match", etag)
-            }
-            restClient.newCall(builder.build()).execute().use { res ->
-                Triple(res.code, res.body.string(), res.header("ETag"))
-            }
-        }
 
     suspend fun patchJson(url: String, jsonBody: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).patch(jsonBody.toRequestBody(JSON_MEDIA_TYPE)).build()
@@ -167,31 +126,22 @@ class FirebaseSyncClient {
                         }
 
                         attempt = 0
-                        isSseConnected = true
-                        lastNetworkActivityMs = System.currentTimeMillis()
                         onConnected()
 
-                        val stream = response.body.byteStream()
+                        val stream = response.body?.byteStream() ?: return@use
                         val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
                         var currentEvent = "message"
                         val dataBuf = StringBuilder()
 
                         while (isActive) {
                             val line = reader.readLine() ?: break
-                            lastNetworkActivityMs = System.currentTimeMillis()
                             when {
-                                line.startsWith(":") -> {
-                                    // SSE keep-alive comment: refreshes network activity without triggering app events
-                                }
                                 line.isEmpty() -> {
                                     if (dataBuf.isNotEmpty()) {
                                         val payload = dataBuf.toString().trim()
                                         dataBuf.setLength(0)
                                         val event = parseSseEvent(currentEvent, payload)
                                         if (event != null) {
-                                            if (event is SseEvent.Put || event is SseEvent.Patch) {
-                                                lastAppEventMs = System.currentTimeMillis()
-                                            }
                                             onEvent(event)
                                             if (event is SseEvent.Cancelled || event is SseEvent.AuthRevoked) {
                                                 shouldStop = true
@@ -214,7 +164,6 @@ class FirebaseSyncClient {
                 } catch (_: Throwable) {
                     // Network interruption; retry with backoff unless cancelled
                 } finally {
-                    isSseConnected = false
                     activeCall = null
                 }
 
@@ -225,7 +174,6 @@ class FirebaseSyncClient {
     }
 
     fun stopStream() {
-        isSseConnected = false
         runCatching { activeCall?.cancel() }
         activeCall = null
         sseJob?.cancel()

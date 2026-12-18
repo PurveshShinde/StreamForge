@@ -11,35 +11,12 @@ package com.purveshshinde.streamforge.moviesync
  * deve restare tollerante: in caso di dubbio ritornare null/false invece di
  * lanciare eccezioni, così il resto del plugin degrada invece di crashare.
  */
-enum class PlaybackStateKind {
-    IDLE,
-    BUFFERING,
-    READY,
-    ENDED,
-}
-
 interface MovieSyncPlaybackBridge {
     /** True se in questo momento l'utente ha una schermata di riproduzione aperta. */
     fun isPlayerScreenActive(): Boolean
 
     /** Stato play/pausa corrente. Default false se sconosciuto. */
     fun getIsPlaying(): Boolean
-
-    /** Intended play/pause state (ignores temporary buffering when available). */
-    fun getPlayWhenReady(): Boolean = getIsPlaying()
-
-    /** Current player lifecycle state (BUFFERING/READY/ENDED/IDLE). */
-    fun getPlaybackStateKind(): PlaybackStateKind =
-        if (getIsPlaying()) PlaybackStateKind.READY else PlaybackStateKind.IDLE
-
-    /** Attach event-driven listener when supported by the host player. */
-    fun attachPlayerListener(
-        onPlayWhenReadyChanged: (Boolean) -> Unit,
-        onSeek: (Long) -> Unit,
-        onStateChanged: (PlaybackStateKind) -> Unit,
-    ): Boolean = false
-
-    fun detachPlayerListener() {}
 
     /** Posizione corrente in ms, o null se non disponibile. */
     fun getPosition(): Long?
@@ -99,17 +76,6 @@ object MovieSyncPlayback : MovieSyncPlaybackBridge {
 
     override fun isPlayerScreenActive(): Boolean = runCatching { delegate.isPlayerScreenActive() }.getOrDefault(false)
     override fun getIsPlaying(): Boolean = runCatching { delegate.getIsPlaying() }.getOrDefault(false)
-    override fun getPlayWhenReady(): Boolean = runCatching { delegate.getPlayWhenReady() }.getOrDefault(false)
-    override fun getPlaybackStateKind(): PlaybackStateKind =
-        runCatching { delegate.getPlaybackStateKind() }.getOrDefault(PlaybackStateKind.IDLE)
-    override fun attachPlayerListener(
-        onPlayWhenReadyChanged: (Boolean) -> Unit,
-        onSeek: (Long) -> Unit,
-        onStateChanged: (PlaybackStateKind) -> Unit,
-    ): Boolean = runCatching {
-        delegate.attachPlayerListener(onPlayWhenReadyChanged, onSeek, onStateChanged)
-    }.getOrDefault(false)
-    override fun detachPlayerListener() { runCatching { delegate.detachPlayerListener() } }
     override fun getPosition(): Long? = runCatching { delegate.getPosition() }.getOrNull()
     override fun seekTo(positionMs: Long) { runCatching { delegate.seekTo(positionMs) } }
     override fun play() { runCatching { delegate.play() } }

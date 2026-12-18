@@ -16,13 +16,9 @@ dependencies {
     compileOnly("androidx.compose.material3:material3:1.2.1")
     compileOnly("androidx.compose.ui:ui:1.6.7")
     compileOnly("androidx.compose.runtime:runtime:1.6.7")
-    testImplementation("androidx.compose.runtime:runtime:1.6.7")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
-    testImplementation("org.json:json:20240303")
 }
 
-version = 3
+version = 4
 
 android {
     namespace = "com.purveshshinde.streamforge.moviesync"
@@ -38,6 +34,6 @@ cloudstream {
     status = 1
     tvTypes = listOf("Others")
     iconUrl = "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png"
-    description = "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync."
+    description = "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync. UI inspired by DieGon7771/ItaliaInStreaming (WatchParty) and backend by phisher98/cloudstream-extensions-phisher."
     requiresResources = true
 }

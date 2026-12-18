@@ -7,7 +7,7 @@ CloudStream extension repository (`https://github.com/PurveshShinde/StreamForge`
 | Extension | Version | Description |
 |---|---|---|
 | **CineStream** | `1` | One stop solution for Movies, Series, Anime, AsianDrama and Torrents |
-| **MovieSync** | `3` | Watch movies and TV series together in real time with live chat and Bring-Your-Own Firebase sync |
+| **MovieSync** | `4` | Watch movies and TV series together in real time with live chat and Bring-Your-Own Firebase sync |
 | **NetMirror** | `2` | Stream movies and web series from NetMirror |
 | **Novafork** | `2` | Stream movies and TV shows from Novafork |
 | **Streamex** | `1` | Stream movies and TV shows from Streamex |
@@ -58,3 +58,6 @@ Quick start:
 
 Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 Adapted UI components retain their original GPLv3+ notices.
+
+- **MovieSync UI:** Inspired by [DieGon7771/ItaliaInStreaming (WatchParty)](https://github.com/DieGon7771/ItaliaInStreaming/tree/master/WatchParty).
+- **MovieSync Backend:** Based on [phisher98/cloudstream-extensions-phisher](https://github.com/phisher98/cloudstream-extensions-phisher).

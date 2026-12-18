@@ -20,7 +20,6 @@ import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.purveshshinde.streamforge.moviesync.BuildConfig
-import com.purveshshinde.streamforge.moviesync.sync.RoomUrlHelper
 
 private const val TAG = "MovieSync"
 
@@ -454,25 +453,15 @@ class MovieSyncSettingsFragmentCloudStream(
                 return@setOnClickListener
             }
             val typedUrl = firebaseUrlInput.text?.toString()?.trim().orEmpty()
-            if (typedUrl.isNotEmpty() && MovieSyncManager.savedDatabaseUrl().isNullOrBlank()) {
+            if (!pin.contains("#") && typedUrl.isNotEmpty()) {
                 val saved = MovieSyncManager.saveDatabaseUrl(typedUrl)
                 if (saved != null) {
                     firebaseUrlInput.setText(saved)
                 }
             }
-            val effectiveDb = MovieSyncManager.savedDatabaseUrl() ?: RoomUrlHelper.normalizeDatabaseUrl(typedUrl)
-            when (val parsed = RoomUrlHelper.parseJoinInputWithReason(pin, effectiveDb)) {
-                is com.purveshshinde.streamforge.moviesync.sync.JoinParseResult.Error -> {
-                    showToast(parsed.message)
-                    return@setOnClickListener
-                }
-                is com.purveshshinde.streamforge.moviesync.sync.JoinParseResult.Success -> {
-                    if (MovieSyncManager.savedDatabaseUrl().isNullOrBlank()) {
-                        MovieSyncManager.saveDatabaseUrl(parsed.target.databaseUrl)?.let { saved ->
-                            firebaseUrlInput.setText(saved)
-                        }
-                    }
-                }
+            if (!pin.contains("#") && MovieSyncManager.savedDatabaseUrl().isNullOrBlank()) {
+                showToast("Save your Firebase Database URL or paste URL#PIN")
+                return@setOnClickListener
             }
             val typedName = displayNameInput.text?.toString()?.trim().orEmpty()
             if (typedName.isNotEmpty()) {

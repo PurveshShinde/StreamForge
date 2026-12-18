@@ -26,21 +26,21 @@
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/MovieSync.cs3",
         "status": 1,
-        "version": 3,
+        "version": 4,
         "name": "MovieSync",
         "internalName": "MovieSync",
         "authors": [
             "PurveshShinde"
         ],
-        "description": "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync.",
-        "fileSize": 192508,
+        "description": "Watch movies and TV series together in real-time with live chat and Bring-Your-Own Firebase sync. UI inspired by DieGon7771/ItaliaInStreaming (WatchParty) and backend by phisher98/cloudstream-extensions-phisher.",
+        "fileSize": 163373,
         "repositoryUrl": "https://github.com/PurveshShinde/StreamForge",
         "tvTypes": [
             "Others"
         ],
         "iconUrl": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/main/extensions/MovieSync/moviesync_logo.png",
         "apiVersion": 1,
-        "fileHash": "sha256-080e2efd3109476a77b6235a16043aae271c23fe909ab09394bb5bc9882e04a0"
+        "fileHash": "sha256-2c0e8970f25eb233891deb11e0d05ee82440af98588607c63bb0ee3f701e72f3"
     },
     {
         "url": "https://raw.githubusercontent.com/PurveshShinde/StreamForge/builds/NetMirror.cs3",

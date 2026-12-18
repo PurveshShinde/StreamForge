@@ -81,11 +81,11 @@ In the Firebase Console, open **Realtime Database → Rules**, replace the defau
 4. **You**: Enter your preferred **Display name** and tap **Save**.
 5. **Create new room**:
    - Tap **Create new room** under **Start a party**.
-   - Tap the **Copy** icon next to the 6-character room code to copy the full encrypted invite link:
+   - Tap the **Copy** icon next to the 6-character room code to copy the invite link:
      ```text
-     https://your-project.firebaseio.com#ABC123:YOUR_BASE64URL_KEY
+     https://your-project.firebaseio.com#ABC123
      ```
-   - Send this invite link to your friends.
+   - Send this invite link (or just the 6-character room code `ABC123`) to your friends.
 
 ---
 
@@ -95,8 +95,8 @@ On a friend's device (with **MovieSync** installed and the **same video** open):
 1. Tap the **Movie Sync** button (bottom-right of the player).
 2. Optionally set their **Display name** under **You**.
 3. Under **Start a party → or join one**:
-   - Paste the full invite link (`https://your-project.firebaseio.com#ABC123:KEY`), **or**
-   - If their **Server** URL is already saved, paste `ABC123:KEY`.
+   - Paste the full invite link (`https://your-project.firebaseio.com#ABC123`), **or**
+   - If their **Server** URL is already saved, paste `ABC123`.
 4. Tap **Join**.
 
 ---
@@ -116,6 +116,6 @@ On a friend's device (with **MovieSync** installed and the **same video** open):
 
 ## 7. Privacy & Encryption Details
 
-- **End-to-End Encryption (AES-256-GCM)**: Every room generates a random 256-bit key (`:KEY` in the `#` URL fragment). Browsers and HTTP requests never send the `#` fragment to servers, so Firebase only stores encrypted `payload` blobs for playback state, participant names, and chat messages.
+- **Database Encryption (AES-256-GCM)**: All room activity inside Firebase (`playback` state, `participants` display names, and `chat` messages) is AES-256-GCM encrypted in `payload` blobs using a key derived from the room code, so invite links stay clean (`https://your-project.firebaseio.com#ABC123`) while Firebase Console data remains encrypted.
 - **Resilient Connections**: Brief network drops or app backgrounding do **not** delete your room; the SSE stream automatically reconnects with exponential backoff (`1s` to `15s`).
 - **Room Expiration**: Rooms have a 24-hour TTL (`expiresAt`) and are deleted immediately when the last participant taps **Leave room** or when the host taps **End room**.
